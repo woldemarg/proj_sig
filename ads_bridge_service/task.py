@@ -115,21 +115,16 @@ SIG_GLOSSARY = """## Словник термінів графа інсайтів
 """
 
 
-def df_name(file: str) -> str:
-    """The name ADS gives a file's table in its kernel: ``df_`` and the file's lower-case stem, non-word runs as ``_``."""
-    return "df_" + (re.sub(r"\W+", "_", PurePath(file).stem.lower()).strip("_") or "dataset")
-
-
 def name_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The picked datasets, the first the base table and the rest its context layers, each with the file it goes to ADS
-    as: its name, its dataset and the base table's resolution, one file per session whatever the zones; and its ``df``. A
+    as: its name, its dataset and the base table's resolution, one file per session whatever the zones. A
     layer shares its run's dataset: its whole name and ``layer`` keep its file apart from the table's and the other layers'."""
     resolution = tables[0]["resolution"]
     out = []
     for t in tables:
         stem = re.sub(r"[^a-z0-9]+", "_", PurePath(t["filename"]).stem.lower()).strip("_")[: 64 if t.get("layer") else 24] or "table"
         file = f"{stem}_{re.sub(r'[^a-z0-9]+', '', t['dataset_id'].lower())}{'_layer' if t.get('layer') else ''}_r{resolution}.csv"
-        out.append(t | {"file": file, "df": df_name(file), "cells_at": resolution})
+        out.append(t | {"file": file, "cells_at": resolution})
     return out
 
 
@@ -306,16 +301,14 @@ def _zone_span(polygon: dict[str, Any]) -> tuple[int, str, str]:
 def build_tables_md(tables: list[dict[str, Any]]) -> str:
     """The dictionary ADS reads as domain knowledge: what each table is (the main table, a context layer with its filter and
     the insights' condition it stands for) and what a context layer is to the main table. Facts only the caller knows,
-    each once; what the engine's profile shows (row counts, columns, the cell columns' levels) is not here, and neither
-    is what an answer depends on: the task carries that (``build_query_parts``)."""
+    each once. What the engine shows by itself is not here: its profile's row counts, columns and cell levels, and that
+    tables join on their cell columns (its join matrix says so). Neither is what an answer depends on: the task carries
+    that (``build_query_parts``)."""
     base, layers = tables[0], tables[1:]
     lines = ["# Tables", f"- {_table_line(base)}: the main table, the subject of the analysis; one row is one event."]
     lines += [f"- {_table_line(t)}: a context layer of the main table; one row is one point of another kind." for t in layers]
     if layers:
-        lines.append(
-            "- A context layer adds no events and no metrics of its own; it describes the places of the main table's events. The tables "
-            "share no key but the H3 cell ids."
-        )
+        lines.append("- A context layer adds no events and no metrics of its own; it describes the places of the main table's events.")
     return "\n".join(lines) + "\n"
 
 

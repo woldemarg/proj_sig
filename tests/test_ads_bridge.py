@@ -244,9 +244,10 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         parts = client.post("/api/ads/preview", json=ask | {"question": "Q?"}).json()["parts"]
         assert [p["kind"] for p in parts] == ["primer", "frame", "user", "data", "insights", "guidance"] and parts[2]["text"] == "Q?"
         assert parts[1]["text"] == "Analyse the area of interest (AOI) Z1: " and "(after the ask)" in parts[4]["text"]
-        # the rules a figure follows are the task's; what each table is, the dictionary's, once
+        # the rules a figure follows are the task's; what each table is, the dictionary's, once. The preview has the zone
+        # rule alone: the time rule names the table's time column, which the ask learns from the table's export
         assert "A row of this question's tables is in a zone when its h3_r8 is listed for that zone" in parts[3]["text"]
-        assert not any(f in p["text"] for p in parts for f in files)
+        assert "Time:" not in parts[3]["text"] and not any(f in p["text"] for p in parts for f in files)
 
         started = client.post("/api/ads/jobs", json=ask)
         assert started.status_code == 202
@@ -299,11 +300,14 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         sent = query + tables_md + seen["files"]["metadata.md"]
         rules = ("is in a zone when its h3_r8 is listed for that zone", "has no cell and is in no zone", "Zones may overlap: a cell can be listed", "never sum a layer's count",
                  "group by its calendar date", "A period the question names bounds every figure")  # fmt: skip
-        for once in (*rules, "The tables share no key but the H3 cell ids"):
+        kept = ("a cell without rows is listed too", "one may be gone from the map by now", "A context layer adds no events and no metrics of its own",
+                "gives each zone's figures side by side")  # fmt: skip
+        for once in (*rules, *kept):
             assert sent.count(once) == 1, once
-        assert all(rule in query for rule in rules) and "The tables share no key but the H3 cell ids" in tables_md
+        assert all(rule in query for rule in rules) and kept[2] in tables_md
+        # that tables join on their cell columns is the engine's own line (its join matrix), not the caller's
         gone = ("grid_disk", "cell_area", "Comparison groups", "adjacent", "aoi_zone", "df_zones", "zones.csv", "polygon", "left-join", "_ring", "row_id",
-                "Zone lists", "cells=", "(NaN", "joining on the cell id", "proximity is not causation", "df_events", "credibility 1 confirmed")  # fmt: skip
+                "Zone lists", "cells=", "(NaN", "joining on the cell id", "share no key", "proximity is not causation", "df_events", "credibility 1 confirmed")  # fmt: skip
         for word in gone:
             assert word not in sent, word  # no stamp, no polygon, no recipe, no count, no repeat of the profile
         assert job["ads_report"] == "ADS: 3 events plot" and "closed" not in seen  # no link into ADS's own workspace; the session stays
@@ -409,6 +413,11 @@ def test_a_layer_goes_as_a_context_table():
         assert "a row with an empty h3_r8 has no cell and is in no zone" in query and "NaN" not in query + tables_md
         # the comparison rule is the task's guidance, and only a question with a layer has it
         assert "(the zones; with and without layer points), not tables of raw cell ids; never sum a layer's count over event rows." in query
+        assert [task._groups(z, lay) for z, lay in ((True, False), (False, True), (False, False))] == [
+            " (the zones)",
+            " (with and without layer points)",
+            "",
+        ]
         assert "the run's H3 resolution" not in tables_md  # the layer's cells at the run's own level: nothing to say
         # a layer its run counted on another grid than the base table's: the dictionary says so
         note = "SIG counted them on the run's H3 resolution 8 grid; their h3 columns here are the main table's resolution 5"
@@ -454,7 +463,7 @@ def test_a_question_needs_no_zone():
         kept = ask | {"session_id": SID, "zones": [{"id": "Z1", "polygon": POLYGON}]}
         zoned = finished(client, client.post("/api/ads/jobs", json=kept | {"focus": ["Z1"]}).json()["job_id"])  # a question about Z1
         assert zoned["stage"] == "done" and "zone_cells.csv" in seen["files"] and "deleted" not in seen
-        # the next one ticks no zone: the whole map again, as if no zone were drawn, and the session holds no table that lists cells
+        # the next one ticks no zone: the whole map again, as if no zone were drawn, and the bridge leaves no zones' file in the session
         job = finished(client, client.post("/api/ads/jobs", json=kept).json()["job_id"])
         assert job["stage"] == "done" and seen["uploads"][-2:] == ["tables.md", "metadata.md"] and len(seen["zone_cells"]) == 1
         assert seen["deleted"] == [f"/workspace/{SID}/zone_cells.csv"] and "zone_cells.csv" not in seen["files"]

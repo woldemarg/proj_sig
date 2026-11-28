@@ -47,7 +47,7 @@ function periodHeader(p) {
 }
 
 function previewAds() {
-  /* the task ADS will get, but for the zones' figures and insights, which the ask brings */
+  /* the task ADS will get, but for the time rule and the insights, which the ask brings */
   const body = adsBody(), ready = body.tables.length;  // a layer goes with its table alone, so never as the base; no zone: the whole map
   $("ads-send").disabled = !body.question.replace(PERIOD_LINE, "").trim() || !ready || adsRunning();
   $("ads-send").title = adsRunning() ? "ADS ще відповідає на попереднє питання розмови" : "";
