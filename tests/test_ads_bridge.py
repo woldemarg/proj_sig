@@ -268,7 +268,7 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         # every table's rows and counts at the base table's resolution: one cell column tells a row's zone in every table
         assert [(d, b["resolution"]) for d, b in seen["zone_counts"]] == [("ds-a", 8), ("ds-b", 8)] and seen["rows"] == [("ds-a", 8), ("ds-b", 8)]
         # the zones go as cell lists alone, once, from the base table: no row is stamped with its zone
-        assert seen["uploads"] == [*files, "zone_cells.csv", "zones.md", "metadata.md"] and seen["files"][files[0]] == "rows of ds-a"
+        assert seen["uploads"] == [*files, "zone_cells.csv", "tables.md", "metadata.md"] and seen["files"][files[0]] == "rows of ds-a"
         assert seen["zone_cells"] == [("ds-a", {"zones": ask["zones"], "resolution": 8})]
         assert seen["files"]["zone_cells.csv"].splitlines() == ["zone_id,h3_r8", "Z1,881f", "Z1,882f"]
         assert seen["files"]["metadata.md"].splitlines()[2:] == [
@@ -277,9 +277,9 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
             "- seen_at (коли): the event's time",
             "- kind",
         ]
-        zones_md = seen["files"]["zones.md"]
-        assert f"- {files[0]} (events.csv): the main table, the subject of the analysis; one row is one event." in zones_md
-        assert "zone" not in zones_md and "SIG analysed" not in zones_md and zones_md.startswith("# Tables\n")
+        tables_md = seen["files"]["tables.md"]
+        assert f"- {files[0]} (events.csv): the main table, the subject of the analysis; one row is one event." in tables_md
+        assert "zone" not in tables_md and "SIG analysed" not in tables_md and tables_md.startswith("# Tables\n")
         query = seen["query"]
         assert query == job["ads_query"] and ask["question"] in query
         assert "Zone lists" not in query and "cells=" not in query  # SIG's own counts go to its final report, not to ADS
@@ -289,19 +289,19 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         assert "file: other.csv (another dataset of the graph" in query and query.count("another dataset of the graph") == 1
         assert "O4 · Z1: place not measured" in query and "level: the table level of the base table's file" in query and query.count("  level: ") == 1
         assert "`map-wide` (in the zone at about the map's rate" in query and "Shared (" not in query  # one zone: nothing to share
-        assert f"- {files[1]} (bars.csv, only its rows where kind=bar): a context layer" in zones_md
-        assert "h3_r8, h3_r7, h3_r6" not in query + zones_md  # the cell columns and their levels are the engine's profile
+        assert f"- {files[1]} (bars.csv, only its rows where kind=bar): a context layer" in tables_md
+        assert "h3_r8, h3_r7, h3_r6" not in query + tables_md  # the cell columns and their levels are the engine's profile
         # what an answer depends on rides the task, which ADS never trims or refuses: how the time column reads, what the
         # zones' file holds and when a row is in a zone (by its listed cell; the file lists zones alone), the layer rule
         assert "Time: seen_at in events_dsa_r8.csv" in query and "every zone of this conversation (Z1; drawn by the user" in query
         assert "zone_cells.csv lists the cells of every zone of this conversation" in query and "one row per cell: zone_id, h3_r8" in query
         assert "The zones are areas of the map, not its bounds: the map is every row of the tables, in a zone or in none." in query
-        sent = query + zones_md + seen["files"]["metadata.md"]
+        sent = query + tables_md + seen["files"]["metadata.md"]
         rules = ("is in a zone when its h3_r8 is listed for that zone", "has no cell and is in no zone", "Zones may overlap: a cell can be listed", "never sum a layer's count",
                  "group by its calendar date", "A period the question names bounds every figure")  # fmt: skip
         for once in (*rules, "The tables share no key but the H3 cell ids"):
             assert sent.count(once) == 1, once
-        assert all(rule in query for rule in rules) and "The tables share no key but the H3 cell ids" in zones_md
+        assert all(rule in query for rule in rules) and "The tables share no key but the H3 cell ids" in tables_md
         gone = ("grid_disk", "cell_area", "Comparison groups", "adjacent", "aoi_zone", "df_zones", "zones.csv", "polygon", "left-join", "_ring", "row_id",
                 "Zone lists", "cells=", "(NaN", "joining on the cell id", "proximity is not causation", "df_events", "credibility 1 confirmed")  # fmt: skip
         for word in gone:
@@ -325,7 +325,7 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         seen["docs"] = {}  # the document taken off between the questions: the copy ADS holds is replaced, not kept
         job = finished(client, client.post("/api/ads/jobs", json=two).json()["job_id"])
         assert job["stage"] == "done" and job["session_id"] == SID and seen["sessions"] == 1 and "closed" not in seen
-        assert seen["uploads"][5:] == ["zone_cells.csv", "zones.md", "metadata.md"] and len(seen["rows"]) == 2  # the tables went once
+        assert seen["uploads"][5:] == ["zone_cells.csv", "tables.md", "metadata.md"] and len(seen["rows"]) == 2  # the tables went once
         assert "No table of this question has a document" in seen["files"]["metadata.md"]
         assert "every zone of this conversation (Z1, Z2; drawn by the user" in seen["query"]
         # every zone of the conversation, and nothing else: no list of the cells around a zone
@@ -399,22 +399,22 @@ def test_a_layer_goes_as_a_context_table():
         job = finished(client, client.post("/api/ads/jobs", json=ask).json()["job_id"])
         assert job["stage"] == "done" and seen["rows"] == [("ds-a", 8), ("ds-a", 8, "bars")]
         assert [b.get("layer") for _, b in seen["zone_counts"]] == [None, "bars"]
-        assert seen["uploads"] == ["events_dsa_r8.csv", "bars_dsa_layer_r8.csv", "zone_cells.csv", "zones.md", "metadata.md"]
+        assert seen["uploads"] == ["events_dsa_r8.csv", "bars_dsa_layer_r8.csv", "zone_cells.csv", "tables.md", "metadata.md"]
         # the zones' cells are the base table's, never a layer's: the layer's rows fall in a zone by the same cell column
         assert [d for d, _ in seen["zone_cells"]] == ["ds-a"]
-        query, zones_md = job["ads_query"], seen["files"]["zones.md"]
-        assert "- bars_dsa_layer_r8.csv (bars; the points SIG's condition context_bars_band counts" in zones_md
-        assert "context_bars_band counts per cell with its six neighbours, only its points within 2031-03-01..2031-03-31" in zones_md
-        assert "a context layer of the main table" in zones_md and "context layer" not in query.split("Established insights")[0]
-        assert "a row with an empty h3_r8 has no cell and is in no zone" in query and "NaN" not in query + zones_md
+        query, tables_md = job["ads_query"], seen["files"]["tables.md"]
+        assert "- bars_dsa_layer_r8.csv (bars; the points SIG's condition context_bars_band counts" in tables_md
+        assert "context_bars_band counts per cell with its six neighbours, only its points within 2031-03-01..2031-03-31" in tables_md
+        assert "a context layer of the main table" in tables_md and "context layer" not in query.split("Established insights")[0]
+        assert "a row with an empty h3_r8 has no cell and is in no zone" in query and "NaN" not in query + tables_md
         # the comparison rule is the task's guidance, and only a question with a layer has it
         assert "(the zones; with and without layer points), not tables of raw cell ids; never sum a layer's count over event rows." in query
-        assert "the run's H3 resolution" not in zones_md  # the layer's cells at the run's own level: nothing to say
+        assert "the run's H3 resolution" not in tables_md  # the layer's cells at the run's own level: nothing to say
         # a layer its run counted on another grid than the base table's: the dictionary says so
         note = "SIG counted them on the run's H3 resolution 8 grid; their h3 columns here are the main table's resolution 5"
         coarse = {"question": "Q?", "tables": [TABLES[1], bars]}
         sent = finished(client, client.post("/api/ads/jobs", json=ask | coarse).json()["job_id"])
-        assert sent["stage"] == "done" and note in seen["files"]["zones.md"]  # the graph's answer names the export's level, never the layer's own
+        assert sent["stage"] == "done" and note in seen["files"]["tables.md"]  # the graph's answer names the export's level, never the layer's own
         same = name_tables(
             [
                 {"dataset_id": "ds-a", "filename": "crimes_2024_2025_robbery_x.csv", "resolution": 8},
@@ -437,7 +437,7 @@ def test_a_question_needs_no_zone():
         assert job["stage"] == "done" and seen["chat"] == [{"question": ask["question"], "use_llm": False, "period_only": True}]  # no geometry
         assert [b["zones"] for _, b in seen["zone_counts"]] == [[]] and seen["uploads"] == [
             "events_dsa_r8.csv",
-            "zones.md",
+            "tables.md",
             "metadata.md",
         ]  # no zones file
         assert "zone_cells" not in seen  # nor their cells
@@ -456,7 +456,7 @@ def test_a_question_needs_no_zone():
         assert zoned["stage"] == "done" and "zone_cells.csv" in seen["files"] and "deleted" not in seen
         # the next one ticks no zone: the whole map again, as if no zone were drawn, and the session holds no table that lists cells
         job = finished(client, client.post("/api/ads/jobs", json=kept).json()["job_id"])
-        assert job["stage"] == "done" and seen["uploads"][-2:] == ["zones.md", "metadata.md"] and len(seen["zone_cells"]) == 1
+        assert job["stage"] == "done" and seen["uploads"][-2:] == ["tables.md", "metadata.md"] and len(seen["zone_cells"]) == 1
         assert seen["deleted"] == [f"/workspace/{SID}/zone_cells.csv"] and "zone_cells.csv" not in seen["files"]
         assert job["ads_query"] == query and "Analyse the whole map (every row of the tables): " in query
         assert "# Уся мапа: методика" in seen["prompt"] and "- Зону не задано: питання стосується всіх рядків таблиць." in seen["prompt"]
@@ -647,7 +647,7 @@ def test_the_console_asks_ads_about_a_drawn_zone(cfg, points_csv):
                 page.wait_for_timeout(500)  # a drawer would open after its node's read
                 assert page.evaluate("$('drawer').hidden && !S.threads.graph.length")
                 table = next(f for f in seen["files"] if f.startswith("points_"))
-                assert set(seen["files"]) == {table, "zone_cells.csv", "zones.md", "metadata.md"}  # no row stamps: the zone is its cells
+                assert set(seen["files"]) == {table, "zone_cells.csv", "tables.md", "metadata.md"}  # no row stamps: the zone is its cells
                 cell = next(c for c in seen["files"][table].splitlines()[0].split(",") if c.startswith("h3_r"))  # the table's finest cell column
                 head, *listed = seen["files"]["zone_cells.csv"].splitlines()
                 # the drawn zone's cells alone, on the table's own cell column

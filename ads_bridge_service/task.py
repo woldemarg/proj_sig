@@ -13,7 +13,7 @@ from typing import Any
 MAX_INSIGHTS = 10  # the graph's evidence holds about ten; a question about several zones shares them
 MIN_ZONE_INSIGHTS = 3  # a zone's share of them, however many zones the question names
 ZONE_CELLS_FILE = "zone_cells.csv"  # every cell of each zone of the conversation, with rows or without; sent when the question asks a zone
-ZONES_MD = "zones.md"  # ADS's domain knowledge: what each table is
+TABLES_MD = "tables.md"  # ADS's domain knowledge: what each table is
 METADATA_MD = "metadata.md"  # ADS's domain knowledge: the tables' columns as their uploader's documents describe them
 CRED_RANK = {1: 0, 2: 1, 6: 2, 5: 3}  # credibility, best first: confirmed, unconfirmed, no other source, contradicted
 FIT_RANK = {"inside": 0, "concentrated": 1, "map-wide": 2, None: 3, "few": 4, "elsewhere": 5}  # None: a level the zone does not weigh
@@ -248,7 +248,7 @@ def build_query_parts(
     """The ADS task, part by part, as the console shows it: the insight primer, the frame naming the question's zones,
     the user's words, the rules a figure follows (how the time column reads; what the zones' file holds and when a row
     is in a zone), the insights as computed results, and the guidance. What each table is it leaves to the dictionary
-    (``build_zones_md``). ``zones``: every zone of the conversation, ``focus`` the question's; with none asked the task
+    (``build_tables_md``). ``zones``: every zone of the conversation, ``focus`` the question's; with none asked the task
     is the whole map's and says nothing of a zone. The frame is English (ADS's own prose is; Cyrillic costs its budgets
     more), the question stays verbatim. ``findings`` None is the preview before the ask. Joined, the parts are the
     query."""
@@ -303,7 +303,7 @@ def _zone_span(polygon: dict[str, Any]) -> tuple[int, str, str]:
     return len(ring) - 1, f"{min(lons):.4f}…{max(lons):.4f}", f"{min(lats):.4f}…{max(lats):.4f}"
 
 
-def build_zones_md(tables: list[dict[str, Any]]) -> str:
+def build_tables_md(tables: list[dict[str, Any]]) -> str:
     """The dictionary ADS reads as domain knowledge: what each table is (the main table, a context layer with its filter and
     the insights' condition it stands for) and what a context layer is to the main table. Facts only the caller knows,
     each once; what the engine's profile shows (row counts, columns, the cell columns' levels) is not here, and neither

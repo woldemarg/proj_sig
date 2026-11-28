@@ -31,12 +31,12 @@ from ads_bridge_service.settings import AdsSettings
 from ads_bridge_service.task import (
     MAX_INSIGHTS,
     METADATA_MD,
+    TABLES_MD,
     ZONE_CELLS_FILE,
-    ZONES_MD,
     build_domain_md,
     build_metadata_md,
     build_query_parts,
-    build_zones_md,
+    build_tables_md,
     finding_files,
     merge_findings,
     name_tables,
@@ -348,7 +348,7 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
                 job["session_id"] = _checked(http.post(f"{settings.ads_url}/sessions"), "ads_failed", "ADS session").json()["session_id"]
                 publish(job)  # the console keeps the session for the conversation's next question
             check(job)
-            files = placed | {ZONES_MD: build_zones_md(tables).encode("utf-8"), METADATA_MD: docs}
+            files = placed | {TABLES_MD: build_tables_md(tables).encode("utf-8"), METADATA_MD: docs}
             upload(job["session_id"], tables, files)
             job["ads_report"] = run_ads(job, job["session_id"], job["ads_query"])
             check(job)
