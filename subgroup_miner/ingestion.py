@@ -370,13 +370,10 @@ def read_rows(path: Path, where: str | None = None) -> pd.DataFrame:
     return filter_rows(frame, where) if where else frame
 
 
-ROW_ID = "row_id"  # a row's position in its reading: the first column ``table_rows`` writes
-
-
 def _export_frame(path: Path, where: str | None, resolution: int) -> pd.DataFrame:
     """The rows both exports read; a file that already holds a column ``table_rows`` adds is refused."""
     frame = read_rows(path, where)
-    if taken := sorted({ROW_ID, *cell_column_names(resolution)} & set(frame.columns)):
+    if taken := sorted(set(cell_column_names(resolution)) & set(frame.columns)):
         raise IngestionError("invalid_options", f"the file already holds the column(s) {', '.join(taken)} the export adds")
     return frame
 
@@ -397,15 +394,13 @@ def within_window(lat: np.ndarray, lon: np.ndarray, times: pd.Series, window: tu
 def table_rows(
     path: Path, locator: str, where: str | None, window: tuple[str, str | None, str, str] | None, resolution: int
 ) -> tuple[bytes, dict[str, Any]]:
-    """A stored file's rows as CSV, each with its ``row_id`` first and its cell columns last (``cell_columns``), and what
-    was added. Read as the upload's levels read it (pandas' reading: a code with leading zeros that parsed as a number
+    """A stored file's rows as CSV with their cell columns last (``cell_columns``), and what was added. Read as the upload's levels read it (pandas' reading: a code with leading zeros that parsed as a number
     comes back as that number); a file that already holds one of the added columns is refused. ``window``: a span-aligned
     layer's, its events outside the span without a cell."""
     frame = _export_frame(path, where, resolution)
     lat, lon = _export_points(frame, locator, window)
     out = frame.assign(**cell_columns(lat, lon, resolution))
-    out.insert(0, ROW_ID, np.arange(len(out)))
-    return out.to_csv(index=False).encode("utf-8"), {"total": len(out), "resolution": resolution, "columns": [ROW_ID, *cell_column_names(resolution)]}
+    return out.to_csv(index=False).encode("utf-8"), {"total": len(out), "resolution": resolution, "columns": cell_column_names(resolution)}
 
 
 def zone_counts(
@@ -425,7 +420,7 @@ def zone_counts(
         zone_id: {"cells": len(cells), "rows": int(per_cell.reindex(list(cells)).sum())}
         for zone_id, cells in drawn_zone_lists(zones, resolution).items()
     }
-    table = {"total": len(frame), "resolution": resolution, "columns": [ROW_ID, *cell_column_names(resolution)]}
+    table = {"total": len(frame), "resolution": resolution, "columns": cell_column_names(resolution)}
     return table | {"unlocated": int(per_cell.get("", 0)), "zones": counts}
 
 

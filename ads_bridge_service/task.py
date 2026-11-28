@@ -1,5 +1,7 @@
-"""The texts of an ADS task: the zone's insights as established facts, the tables' roles and columns, the guidance, the
-column dictionary ADS reads as domain knowledge and the final report's methodology. Pure functions, no I/O."""
+"""The texts of an ADS task: the zone's insights as established facts and the guidance (the task), the dictionary of the
+tables and the zones' file and the uploader's column documents (what ADS reads as domain knowledge), and the final
+report's methodology. Each fact once: the task carries what synthesis must see, the dictionary what describes a file.
+Pure functions, no I/O."""
 
 from __future__ import annotations
 
@@ -54,8 +56,9 @@ Rules for the insights:
 """
 
 
-def build_guidance(zoned: bool) -> str:
-    """The task's closing guidance; its zone sentences only when the question asks about zones."""
+def build_guidance(zoned: bool, layered: bool) -> str:
+    """The task's closing guidance; its zone sentences only when the question asks about zones, its layer rule only with a
+    context layer."""
     return (
         "\n\nGuidance:\n- Answer the question with your own computations on the tables."
         + "\n- The insights are computed: quote those that bear on the question by id with their numbers, and add what they do not state "
@@ -71,9 +74,9 @@ def build_guidance(zoned: bool) -> str:
             if zoned
             else ""
         )
-        + f"\n- Report figures for groups of cells ({'the zones; ' if zoned else ''}with and without layer points), not tables of raw cell ids."
+        + f"\n- Report figures for groups of cells ({'the zones; ' if zoned else ''}with and without layer points), not tables of raw cell ids"
+        + ("; never sum a layer's count over event rows." if layered else ".")
         + (" A question about several zones gives each zone's figures side by side." if zoned else "")
-        + "\n- Describe differences as shifts and ratios, not causes; proximity is not causation."
     )
 
 
@@ -144,7 +147,6 @@ def select_findings(qa: dict[str, Any]) -> list[dict[str, Any]]:
             "filename": (source.get(it["key"]) or {}).get("filename", ""),
             "credibility": it.get("credibility"),
             "layer": next((c for c in it.get("scope") or [] if c.startswith("context_")), ""),  # a cross-layer condition
-            "headline": it.get("headline", ""),
             "scope": it.get("scope_text", ""),
             "shift": it.get("shift_text") or [],
             "validation": it.get("validation", ""),
@@ -221,7 +223,6 @@ def zones_summary(findings: list[dict[str, Any]]) -> str:
 
 
 def _table_line(t: dict[str, Any]) -> str:
-    counted = f", {t['total']} rows" if "total" in t else ""
     part = f", only its rows where {t['where']}" if t.get("where") else ""  # a filtered reading of the file
     disk = {0: "per cell", 1: "per cell with its six neighbours"}.get(t.get("ring", 0), f"per cell with its {t.get('ring')} rings of neighbours")
     span = f", only its points within {t['window'][0]}..{t['window'][1]}" if t.get("window") else ""  # an aligned run's window
@@ -232,53 +233,19 @@ def _table_line(t: dict[str, Any]) -> str:
         else ""
     )
     layer = f"; the points SIG's condition context_{t['layer']}_band counts {disk}{span}{grid}" if t.get("layer") else ""
-    return f"{t['df']} ({t['file']}: {t['filename']}{part}{counted}{layer})"
-
-
-def _zone_counts(t: dict[str, Any], zones: list[str]) -> str:
-    """The table's rows in each asked zone's cells, as the graph service counted them."""
-    return "; ".join(f"{z}: cells={c['cells']}, rows={c['rows']}" for z in zones if (c := t["zones"].get(z)))
+    return f"{t['file']} ({t['filename']}{part}{layer})"
 
 
 def build_query_parts(
     question: str, tables: list[dict[str, Any]], focus: list[str], zones: list[str], findings: list[dict[str, Any]] | None
 ) -> list[dict[str, str]]:
     """The ADS task, part by part, as the console shows it: the insight primer, the frame naming the question's zones,
-    the user's words, the tables with their geo columns, the zones' cell lists and their counts, the insights as computed results,
-    and the guidance. ``zones``: every zone of the conversation, ``focus`` the question's; with none asked the task is the
-    whole map's and says nothing of a zone (no zones' file goes with it). The frame is English (ADS's own
-    prose is; Cyrillic costs its budgets more), the question stays verbatim. ``tables`` without counts and ``findings``
-    None are the preview before the ask. Joined, the parts are the query."""
-    base, layers = tables[0], tables[1:]
-    data = (
-        f"\n\nData and roles:\n- {_table_line(base)} is the main table, the subject of the analysis: one row is one event. Every count, "
-        "share and trend the question asks for is computed on its rows."
-    )
-    for t in layers:
-        data += f"\n- {_table_line(t)} is a context layer of the main table: one row is one point of another kind."
-    if layers:
-        data += (
-            "\nA context layer adds no events and no metrics of its own; it describes the places of the main table's events. The tables "
-            "share no key but the H3 cell ids: relate them by counting the layer's points per cell and joining on the cell id, then compare "
-            "the main table's per-cell figures between cells with and without layer points (never sum the layer's count over event rows), "
-            "and tell the result from the main table's side (the layer is the setting, not the result)."
-        )
-    if base.get("time"):
-        data += (
-            f"\n- Time: {base['time']} in {base['df']} is the event's timestamp; for figures per day, week or month group by its calendar "
-            "date, never by the raw value. A period the question names bounds every figure to the rows whose timestamp falls in it."
-        )
-    cells = ", ".join(c for c in base.get("columns") or [] if c.startswith("h3_r")) or f"h3_r{base['cells_at']} and its parents"
-    data += (
-        f"\nGeo columns: row_id numbers a table's rows; {cells} are H3 cell ids (strings) in every table; a coarser id is the parent of "
-        "the finer one; group by them, never edit them."
-    )
-    if focus:
-        data += _zones_text(base)
-        if others := [z for z in zones if z not in focus]:
-            data += f"\nThe conversation's other zones ({', '.join(others)}) are listed in df_zone_cells too, for questions that name them."
-        if "zones" in base:
-            data += f"\nZone lists (main table rows): {_zone_counts(base, focus)}. Rows without a cell: {base.get('unlocated', 0)}."
+    the user's words, the insights as computed results, and the guidance. The tables and the zones' file it does not
+    describe: the dictionary does (``build_zones_md``), once. ``zones``: every zone of the conversation, ``focus`` the
+    question's; with none asked the task is the whole map's and says nothing of a zone. The frame is English (ADS's own
+    prose is; Cyrillic costs its budgets more), the question stays verbatim. ``findings`` None is the preview before the
+    ask. Joined, the parts are the query."""
+    base = tables[0]
     if findings is None:
         blocks = "(after the ask)"
     else:
@@ -295,20 +262,20 @@ def build_query_parts(
         {"kind": "primer", "text": INSIGHT_PRIMER.format(in_zone=IN_ZONE if focus else "")},
         {"kind": "frame", "text": frame},
         {"kind": "user", "text": question},
-        {"kind": "data", "text": data},
         {"kind": "insights", "text": "\n\nEstablished insights (computed and validated; do not recompute):\n" + blocks},
-        {"kind": "guidance", "text": build_guidance(bool(focus))},
+        {"kind": "guidance", "text": build_guidance(bool(focus), len(tables) > 1)},
     ]
 
 
-def _zones_text(base: dict[str, Any]) -> str:
+def _zones_text(base: dict[str, Any], zones: list[str]) -> str:
     """What the zones' file holds and what it means for a row to be in a zone: the file, no method."""
     cell = f"h3_r{base['cells_at']}"
     return (
-        f"\nZones: df_zone_cells ({ZONE_CELLS_FILE}) lists the cells of every zone of this conversation, one row per cell: zone_id, {cell}; "
-        f"a cell without rows is listed too. A row of this question's tables is in a zone when its {cell} is listed for that zone; a row with an empty "
-        f"{cell} (NaN once pandas reads the CSV) has no cell and is in no zone. Zones may overlap: a cell can be listed for several. The zones "
-        "are areas of the map, not its bounds: the map is every row of the tables, in a zone or in none."
+        f"- {ZONE_CELLS_FILE} lists the cells of every zone of this conversation ({', '.join(zones)}; drawn by the user, one may be gone "
+        f"from the map by now), one row per cell: zone_id, {cell}; a cell without rows is listed too. A row of this question's tables is in "
+        f"a zone when its {cell} is listed for that zone; a row with an empty {cell} has no cell and is in no zone. Zones may overlap: a "
+        "cell can be listed for several. The zones are areas of the map, not its bounds: the map is every row of the tables, in a zone or "
+        "in none."
     )
 
 
@@ -319,36 +286,27 @@ def _zone_span(polygon: dict[str, Any]) -> tuple[int, str, str]:
     return len(ring) - 1, f"{min(lons):.4f}…{max(lons):.4f}", f"{min(lats):.4f}…{max(lats):.4f}"
 
 
-def build_zones_md(zones: list[str], tables: list[dict[str, Any]], files: dict[str, list[str]]) -> str:
-    """ADS's domain knowledge for the conversation: a short English dictionary of the tables, the zones and the columns,
-    declarative. ``zones``: those of the zones' file, none when it does not go (a whole-map question). ADS's guardrail
-    reads every uploaded .md and its grounder keeps little of them, so nothing that belongs in the task (the question,
-    the insights, the guidance) goes here."""
-    sources = "; ".join(f"{name}: {', '.join(keys)}" for name, keys in files.items()) or "none in this answer"
-    return "\n".join(
-        [
-            "# Tables, zones and columns",
-            *([f"- Zones of this conversation: {', '.join(zones)}; drawn by the user (one may be gone from the map by now)."] if zones else []),
-            *(
-                f"- {t['file']} ({t['filename']}): {'the main table, one row = one event' if n == 0 else 'a context layer, one row = one point'}; "
-                f"{t['total']} rows; SIG analysed this table at H3 resolution {t['dataset_resolution']}."
-                for n, t in enumerate(tables)
-            ),
-            *(
-                [
-                    "- row_id: a row's number in its table.",
-                    f"- {ZONE_CELLS_FILE}: zone_id, h3_r{tables[0]['cells_at']}; one row per cell of a zone, a cell without rows included. "
-                    f"A row of the tables above is in a zone when its h3_r{tables[0]['cells_at']} is listed for it; a row with an empty one "
-                    "(NaN in pandas) is in none.",
-                ]
-                if zones
-                else ["- No zone is asked: the question is about the whole map."]
-            ),
-            "- SIG's cells: one row of SIG's table = one cell with its events; shares and medians per cell exist for cells with enough events.",
-            f"- SIG's terms: {SIG_TERMS}; credibility 1 confirmed by another source, 2 not confirmed, 5 contradicted, 6 no other source.",
-            f"- SIG's findings come from: {sources}. The graph holds other datasets too; a finding from another file is context, not a fact about the base layer.",
-        ]
-    )
+def build_zones_md(zones: list[str], tables: list[dict[str, Any]]) -> str:
+    """The dictionary ADS reads as domain knowledge: what each table is, how a context layer and the time column read, and
+    what the zones' file holds and a row in a zone is. Facts only the caller knows, each once; what the engine's profile
+    shows (row counts, columns, the cell columns' levels) and what the task carries (the question, the insights, the
+    guidance) are not here. ``zones``: those of the zones' file, none when it does not go (a whole-map question)."""
+    base, layers = tables[0], tables[1:]
+    lines = ["# Tables and zones", f"- {_table_line(base)}: the main table, the subject of the analysis; one row is one event."]
+    lines += [f"- {_table_line(t)}: a context layer of the main table; one row is one point of another kind." for t in layers]
+    if layers:
+        lines.append(
+            "- A context layer adds no events and no metrics of its own; it describes the places of the main table's events. The tables "
+            "share no key but the H3 cell ids."
+        )
+    if base.get("time"):
+        lines.append(
+            f"- Time: {base['time']} in {base['file']} is the event's timestamp; for figures per day, week or month group by its calendar "
+            "date, never by the raw value. A period the question names bounds every figure to the rows whose timestamp falls in it."
+        )
+    if zones:
+        lines.append(_zones_text(base, zones))
+    return "\n".join(lines) + "\n"
 
 
 def build_metadata_md(tables: list[dict[str, Any]], docs: dict[str, dict[str, Any]]) -> str:

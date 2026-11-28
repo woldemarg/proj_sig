@@ -216,7 +216,7 @@ def _export_reading(
 
 
 def geo_table_rows(ws: Workspace, dataset_id: str, resolution: int | None = None, layer: str | None = None) -> tuple[bytes, dict[str, Any]]:
-    """A geo dataset's rows as CSV with a ``row_id`` and their cell columns of ``resolution`` (``ingestion.table_rows``),
+    """A geo dataset's rows as CSV with their cell columns of ``resolution`` (``ingestion.table_rows``),
     and what the reader must know of the table: what an analysis outside SIG reads; tables exported at one resolution share
     their cell columns. It does not depend on a zone: a zone is a cell list of its own (``geo_zone_cells``)."""
     table, reading, resolution = _export_reading(ws, dataset_id, resolution, layer)
