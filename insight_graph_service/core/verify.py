@@ -106,7 +106,7 @@ def verify_pattern(ws: Workspace, pattern_id: str, load: Callable[[dict[str, Any
     )
     try:
         covers = ws.load_covers(ds).get(pattern_id)
-    except (OSError, ValueError):  # rewritten meanwhile: the conditions decide the rows
+    except OSError, ValueError:  # rewritten meanwhile: the conditions decide the rows
         covers = None
     if covers is None:
         out["not_checked"].append("its rows in covers.npz (none stored)")

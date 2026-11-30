@@ -46,7 +46,7 @@ Docs-only changes (`docs/`, `README.md`, `AGENTS.md`, the packages' `README.md`)
 | `ads_bridge_service/` | the ADS bridge: a question about drawn zones or the whole map handed to ADS (the agentic data-science service) with the tables, a link run's layers and the insights as established facts: `task`, `app`, `settings`, `prompts/`, its `Dockerfile`; imports nothing from the repository |
 | `sig_web_console/` | the static UI (`static/`: `index.html`, `app.js` the shell with `datasets.js`, `graph.js`, `chat.js`, `geo.js`, `ads.js` beside it, `style.css`, vendored browser libraries in `vendor/`, `PROVENANCE.md`), `nginx.conf`, its `Dockerfile` |
 | `compose.yaml`, `.dockerignore` | the service suite in start order (`docs/current_docs/12_architecture.md` §12.5); `compose.gpu.yaml` the GPU build; `compose.ads.yaml` with `compose.ads.overrides.yaml` the suite with the ADS servers of a local checkout (`ADS_DIR`) and the bridge |
-| `pyproject.toml`, `uv.lock`, `.python-version` | the dependency groups (`miner`, `topology`, `query`, `graph`, `narrator`, `broker`, `ads`, `cpu`/`cu130` the torch build, `eval` the measurement scripts' model references, `dev`), the exact versions and the Python (3.12) the host and every image install |
+| `pyproject.toml`, `uv.lock`, `.python-version` | the dependency groups (`miner`, `topology`, `query`, `graph`, `narrator`, `broker`, `ads`, `cpu`/`cu132` the torch build, `eval` the measurement scripts' model references, `dev`), the exact versions and the Python (3.15) the host and every image install |
 | `tests/` | pytest suite (`conftest.py` holds the fixtures, `FakeLLM`, `make_engine`, `ask`; `doubles.py` the deterministic 384-d test embedder; `vendor/` vendored test data with its `PROVENANCE.md`); markers `model`, `browser` |
 | `docs/` | the specification in `docs/current_docs/`: eleven chapters read in pipeline order, the architecture chapter and the trust chapter (`docs/README.md` is the reading guide; `11_reference.md` holds the glossary, parameters and formula index) |
 | `docs/init_concepts/` | the theory documents the project started from; read-only |
@@ -82,7 +82,7 @@ Docs-only changes (`docs/`, `README.md`, `AGENTS.md`, the packages' `README.md`)
 
 ## 2) Implementation standards
 
-- Python 3.12 (`from __future__ import annotations`, `X | None`, dataclasses). pandas objects never leave `subgroup_miner`; everything downstream speaks `insight_contracts`.
+- Python 3.15 (`from __future__ import annotations`, `X | None`, dataclasses). pandas objects never leave `subgroup_miner`; everything downstream speaks `insight_contracts`.
 - Typed contracts over ad-hoc dicts where the shape matters (`Insight`, `CanonicalInsight`, `EmbeddingSpec`, `LatentFrame`, `EvidencePayload`, `QAResult`). Journal and snapshot records are plain JSON by design — read them through `Insight.from_record`.
 - Minimal English docstrings on public functions and non-trivial helpers; state the contract or the non-obvious intent, not the control flow. Action-oriented helper names (`build_`, `select_`, `compute_`, `resolve_`, `record_`).
 - No decorative section banners, no review scaffolding, no "temporary" compatibility layers, no wrappers around a single call.

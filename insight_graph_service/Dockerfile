@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 # The graph service (docs/12_architecture.md): the analytical core over one workspace, its HTTP API and the Neo4j
-# mirror. Build arg TORCH picks the torch build: cpu (the default, image sig/insight-graph:cpu) or cu130 (compose.gpu.yaml,
+# mirror. Build arg TORCH picks the torch build: cpu (the default, image sig/insight-graph:cpu) or cu132 (compose.gpu.yaml,
 # image sig/insight-graph:gpu); Qwen3 embeds on the GPU when the container has one, else on the CPU. Build context: the
 # repository root. Target `test` adds the whole test suite (scripts/compose_check.py).
 
 FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 # The exact versions of uv.lock into /venv; uv stays in this stage. The cache mount keeps the downloaded wheels
-# (≈ 2.4 GB for cu130) between builds, outside the image.
+# (≈ 2.4 GB for cu132) between builds, outside the image.
 FROM python:3.15.1-slim AS deps
 ARG TORCH=cpu
 COPY --from=uv /uv /bin/uv
