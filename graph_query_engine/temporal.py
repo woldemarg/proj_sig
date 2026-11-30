@@ -97,7 +97,7 @@ def _interval(token: str) -> tuple[datetime, datetime] | None:
         else:
             start = date(int(g[9]), int(g[10]), 1)
             stop = _months_on(start, 1)
-    except (ValueError, OverflowError):
+    except ValueError, OverflowError:
         return None
     return datetime(start.year, start.month, start.day, tzinfo=UTC), datetime(stop.year, stop.month, stop.day, tzinfo=UTC)
 
