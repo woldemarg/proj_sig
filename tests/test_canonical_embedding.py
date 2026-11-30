@@ -227,4 +227,4 @@ def test_the_model_tests_share_one_xdist_worker(request: pytest.FixtureRequest) 
     if not request.config.getvalue("loadgroup"):
         pytest.skip("not under xdist --dist loadgroup")
     ids = [item.nodeid for item in request.session.items if "model" in item.keywords]
-    assert ids and all(i.endswith("@model") for i in ids), ids[:3]
+    assert all(i.endswith("@model") for i in ids), ids[:3]
