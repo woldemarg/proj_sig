@@ -31,12 +31,12 @@ from ads_bridge_service.settings import AdsSettings
 from ads_bridge_service.task import (
     MAX_INSIGHTS,
     METADATA_MD,
+    TABLES_MD,
     ZONE_CELLS_FILE,
-    ZONES_MD,
     build_domain_md,
     build_metadata_md,
     build_query_parts,
-    build_zones_md,
+    build_tables_md,
     finding_files,
     merge_findings,
     name_tables,
@@ -53,8 +53,6 @@ MAX_FOCUS = 5  # the zones one question may compare
 MAX_ZONES = 50  # the zones a conversation may hold (the graph service's MAX_EXPORT_ZONES)
 SESSION_ID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"  # ADS's: a uuid4, a path segment as it is
 ZONE_ID = r"^[A-Za-z0-9_-]{1,16}$"  # the graph service's zone ids
-# the zones' files a session may hold: the cell lists, and the row stamps of a conversation opened before a zone was its cells
-ZONE_FILES = (ZONE_CELLS_FILE, "zones.csv")
 # the calendar periods the graph reads in a question's text (insight_contracts.wording.PERIOD): what is left without them
 # tells whether the question has words for the graph (the bridge imports nothing of the repository)
 _PERIODS = re.compile(r"(?<![\w-])(?:\d{4}-W\d{2}|\d{4}-Q[1-4]|Q[1-4]\s+\d{4}|\d{4}-\d{2}(?:-\d{2})?)(?![\d-])", re.I)
@@ -254,13 +252,11 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
 
     def upload(sid: str, tables: list[dict[str, Any]], files: dict[str, bytes]) -> None:
         """The tables the session lacks, read from the graph service, and ``files`` (the zones, replacing their last copy).
-        A zones' file the session holds and this question does not send is deleted first: the task describes none."""
+        The zones' file the session holds is deleted first when this question does not send it: the task describes none."""
         held, sent = session_files(sid), {}
-        for name in ZONE_FILES:
-            if name in held and name not in files:
-                _checked(
-                    http.post(f"{settings.ads_url}/sessions/{sid}/sources/delete", json={"path": held[name]}), "ads_failed", f"ADS delete {name}"
-                )
+        if ZONE_CELLS_FILE in held and ZONE_CELLS_FILE not in files:
+            gone = http.post(f"{settings.ads_url}/sessions/{sid}/sources/delete", json={"path": held[ZONE_CELLS_FILE]})
+            _checked(gone, "ads_failed", f"ADS delete {ZONE_CELLS_FILE}")
         for t in tables:
             if t["file"] not in held:
                 url = geo_url(t, "rows")
@@ -352,7 +348,7 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
                 job["session_id"] = _checked(http.post(f"{settings.ads_url}/sessions"), "ads_failed", "ADS session").json()["session_id"]
                 publish(job)  # the console keeps the session for the conversation's next question
             check(job)
-            files = placed | {ZONES_MD: build_zones_md(list(zones) if placed else [], tables, sources).encode("utf-8"), METADATA_MD: docs}
+            files = placed | {TABLES_MD: build_tables_md(tables).encode("utf-8"), METADATA_MD: docs}
             upload(job["session_id"], tables, files)
             job["ads_report"] = run_ads(job, job["session_id"], job["ads_query"])
             check(job)

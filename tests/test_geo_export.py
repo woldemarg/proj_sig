@@ -1,4 +1,4 @@
-"""The graph service's geo exports (docs/08_interface.md §8.8): a geo dataset's rows with a ``row_id`` and their cells
+"""The graph service's geo exports (docs/08_interface.md §8.8): a geo dataset's rows with their cells
 (``GET /api/geo/{dataset}/rows``), every cell of each drawn zone (``POST /api/geo/{dataset}/zone_cells``) and how many
 of the rows each zone's cells hold (``POST /api/geo/{dataset}/zone_counts``)."""
 
@@ -17,7 +17,7 @@ from insight_graph_service.server.app import create_app
 
 
 def test_a_datasets_rows_go_once_and_a_zone_is_its_cells(tmp_path, points_csv):
-    """The rows carry a ``row_id`` and the cell columns. A drawn zone is its cells, those whose centres its polygon holds,
+    """The rows carry the cell columns. A drawn zone is its cells, those whose centres its polygon holds,
     and a row is in it when its cell is one of them: a polygon that is the cells' outline holds exactly their rows, one
     smaller than a cell is that whole cell; the file lists the zones and nothing around them; a cell without rows is
     listed too; another level's cells place the rows by that level; a bad polygon, a repeated or unsafe id, a level no
@@ -34,8 +34,8 @@ def test_a_datasets_rows_go_once_and_a_zone_is_its_cells(tmp_path, points_csv):
         got = client.get(f"/api/geo/{ds}/rows")
         table, rows = json.loads(got.headers["x-rows"]), pd.read_csv(io.BytesIO(got.content), keep_default_na=False)
         assert got.headers["content-type"].startswith("text/csv") and table["resolution"] == table["dataset_resolution"] == res
-        assert table["columns"] == ["row_id", cell, f"h3_r{res - 1}", f"h3_r{res - 2}"] and list(rows.columns)[0] == "row_id"
-        assert list(rows["row_id"]) == list(range(table["total"])) and table["upload_id"].startswith("up-") and table["where"] is None
+        assert table["columns"] == [cell, f"h3_r{res - 1}", f"h3_r{res - 2}"] == list(rows.columns)[-3:] and "row_id" not in rows
+        assert len(rows) == table["total"] and table["upload_id"].startswith("up-") and table["where"] is None
         assert (rows[f"h3_r{res - 1}"] == rows[cell].map(lambda c: h3.cell_to_parent(c, res - 1))).all() and "time" in table
 
         def held(cells: set[str], frame: pd.DataFrame = rows, column: str = cell) -> int:
@@ -93,7 +93,7 @@ def test_a_datasets_rows_go_once_and_a_zone_is_its_cells(tmp_path, points_csv):
         assert lines[0] == f"zone_id,h3_r{other}" and {h3.get_resolution(c) for c in coarse} == {other}
         at = client.post(f"/api/geo/{ds}/zone_counts", json={"zones": asked[:1], "resolution": other}).json()
         relevelled = pd.read_csv(io.BytesIO(client.get(f"/api/geo/{ds}/rows", params={"resolution": other}).content), keep_default_na=False)
-        assert at["resolution"] == other and at["columns"][1] == f"h3_r{other}"
+        assert at["resolution"] == other and at["columns"][0] == f"h3_r{other}"
         assert at["zones"]["Z1"]["cells"] == len(coarse) and at["zones"]["Z1"]["rows"] == held(coarse, relevelled, f"h3_r{other}")
         assert client.get(f"/api/geo/{ds}/rows", params={"resolution": 12}).json()["code"] == "invalid_options"
         assert client.get("/api/geo/ds-unknown/rows").json()["code"] == "unknown_dataset"
