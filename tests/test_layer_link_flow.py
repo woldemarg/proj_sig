@@ -6,9 +6,7 @@ hidden on the server and shown again, a second layer as a run of its own."""
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -27,7 +25,7 @@ def test_the_simplified_flow_runs_from_an_empty_workspace_without_the_developer_
     action at the default disk, a second run of its own; the crimes deleted with both layers. No cross-type panel, no joint run, every run of one layer."""
     sync_api = pytest.importorskip("playwright.sync_api")
     import httpx
-    from conftest import make_engine, serve, stack
+    from conftest import make_engine, serve, settled, stack
     from dev import chromium
 
     exe = chromium()
@@ -35,14 +33,6 @@ def test_the_simplified_flow_runs_from_an_empty_workspace_without_the_developer_
         pytest.skip("no local Chromium for Playwright")
     engine = make_engine(cfg)
     port, app = stack(engine)
-
-    def finished(**match) -> dict[str, Any]:
-        deadline = time.time() + 300
-        done: list[dict[str, Any]]
-        while not (done := [b for b in engine.ws.list_batches() if all(b.get(k) == v for k, v in match.items()) and b["status"] in TERMINAL]):
-            assert time.time() < deadline, f"no finished batch with {match}"
-            time.sleep(0.5)
-        return done[-1]
 
     def link(page, key: str, ring: str | None = None) -> None:  # *+ Додати шар* under the crimes with a shipped set
         page.click(".ds-link")
@@ -64,12 +54,12 @@ def test_the_simplified_flow_runs_from_an_empty_workspace_without_the_developer_
         page.select_option("#sample", "chicago_crimes")
         assert page.is_checked("#role-events")  # step 2: the role proposed
         page.click("#upload-btn")  # step 3
-        crimes = finished(filename="chicago_crimes.csv")
+        crimes = settled(engine, filename="chicago_crimes.csv")
         assert (crimes["status"], crimes["level"]) == ("READY", "9")
         page.wait_for_selector(".ds-link", timeout=30000)
         link(page, "chicago_bars", "0")  # the bars' finding lives in the cell itself: under the default it is not admitted
-        bars = finished(filename="chicago_bars.csv", status="LAYER")
-        run = finished(cross=[bars["upload_id"]])
+        bars = settled(engine, filename="chicago_bars.csv", status="LAYER")
+        run = settled(engine, cross=[bars["upload_id"]])
         assert (run["status"], run["level"], run["context_ring"]) == ("READY", "9", 0)  # the disk chosen: the cell alone
         (found,) = [x["id"] for x in engine.ws.patterns() if x["dataset_id"] == run["dataset_id"]]
         page.evaluate("refreshBatches()")
@@ -94,8 +84,8 @@ def test_the_simplified_flow_runs_from_an_empty_workspace_without_the_developer_
         page.wait_for_function(f"S.nodes.some((n) => n.id === '{found}')", timeout=30000)
         assert found in cited()
         link(page, "chicago_l_stations")  # the second layer: the same action, a run of its own
-        stations = finished(filename="chicago_l_stations.csv", status="LAYER")
-        second = finished(cross=[stations["upload_id"]])
+        stations = settled(engine, filename="chicago_l_stations.csv", status="LAYER")
+        second = settled(engine, cross=[stations["upload_id"]])
         assert (second["level"], second["context_ring"]) == ("9", 1) and second["status"] in TERMINAL  # the default disk
         assert page.locator("#cross-panel, #cross-btn").count() == 0
         runs = [b for b in engine.ws.list_batches() if b.get("cross")]
