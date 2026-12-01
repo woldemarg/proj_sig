@@ -156,7 +156,8 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
 @pytest.mark.browser
 def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_one_level_and_one_ring(cfg, tmp_path, monkeypatch):
     """*+ Додати шар* under a base layer (docs/08_interface.md §8.2): a shipped set picked in its dialog is kept
-    as a layer with its time column and run with the base at its finest level, one layer, the default disk, the base's
+    as a layer with its time column and run with the base at its finest level, one layer, the default disk (the cell and
+    its six neighbours), the base's
     types confirmed; the same layer again is no new run and says so; another layer with no types is a second run of its
     own, without counters. Only the base's finest mined level offers the action, never a run or a layer."""
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -206,8 +207,8 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         assert "CSV, TSV, TXT, Parquet" in page.inner_text("#link-drop") and "CSV, TSV, TXT, Parquet" in page.text_content("#drop")
         assert (page.input_value("#link-counts"), page.input_value("#link-ring")) == (
             "kind=a",
-            "0",
-        )  # the base's types, the default disk: the cell alone
+            "1",
+        )  # the base's types, the default disk: the cell and its six neighbours
         assert page.is_checked(".tp[data-v='kind=a']") and page.inner_text("#link-sum") == "kind: a"  # its box, from the base's shares
         page.click("#link-dd summary")
         page.click(".tp-opt:has(.tp[data-v='kind=b'])")  # picked from the list: the field follows
@@ -215,7 +216,7 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         page.click("#link-title")  # a click elsewhere closes the list
         assert not page.evaluate("$('link-dd').open")
         page.fill("#link-counts", "kind=a")
-        page.select_option("#link-ring", "1")  # the planted dependence fills a school's disk: asked for, as a user would
+        page.select_option("#link-ring", "1")  # the planted dependence fills a school's disk: the default, chosen as a user would
         assert page.is_disabled("#link-go")  # nothing picked yet
         assert not page.is_visible(".link-opt[data-sample='schools']")  # the ready layers start folded
         page.click("#link-pick summary")
