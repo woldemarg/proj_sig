@@ -516,10 +516,11 @@ def test_two_stored_uploads_cross_at_the_targets_levels_only(engine, tmp_path):
 
 
 def test_a_layer_upload_may_declare_its_time_and_a_run_records_each_layers_rule(engine, tmp_path):
-    """A layer-only upload with a time column keeps its span; a cross-type run writes each layer's time rule on its
-    context entry — ``events`` for a layer with a time column, ``static`` without — and warns once per event layer that
-    it is read as static over its whole span, naming both spans and the share of the target's span it covers; a target
-    without a time column is crossed in space only, without one."""
+    """A layer-only upload with a time column keeps its span, ``time=auto`` picking it by its values (a layer without a
+    date column has none, the selection saying so); a cross-type run writes each layer's time rule on its context entry —
+    ``events`` for a layer with a time column, ``static`` without — and warns once per event layer that it is read as
+    static over its whole span, naming both spans and the share of the target's span it covers; a target without a time
+    column is crossed in space only, without one."""
     target, context = planted(tmp_path)
     frame, untimed = pd.read_csv(target), tmp_path / "untimed.csv"
     frame.to_csv(untimed, index=False)
@@ -530,14 +531,16 @@ def test_a_layer_upload_may_declare_its_time_and_a_run_records_each_layers_rule(
     schools.to_csv(timed, index=False)
     with TestClient(create_app(engine)) as client:
         a = upload_file(client, "target.csv", target, f"lat,lon@{RES}", time="when")["upload_id"]
-        b = upload_file(client, "patrols.csv", timed, "lat,lon", layer="true", time="when")["upload_id"]
-        c = upload_file(client, "schools.csv", context, "lat,lon", layer="true")["upload_id"]
+        b = upload_file(client, "patrols.csv", timed, "lat,lon", layer="true", time="auto")["upload_id"]
+        c = upload_file(client, "schools.csv", context, "lat,lon", layer="true", time="auto")["upload_id"]
         crossed, static = cross_run(client, a, b), cross_run(client, a, c)
         assert crossed.status_code == static.status_code == 202, crossed.text + static.text
         spatial = cross_run(client, upload_file(client, "untimed.csv", untimed, f"lat,lon@{RES}")["upload_id"], b)
     layer = next(r for r in engine.ws.list_batches() if r["upload_id"] == b)
     assert layer["status"] == "LAYER" and layer["time"] == "when" and [s[:10] for s in layer["span"]] == ["2025-07-01", "2026-06-30"]
-    assert "span" not in next(r for r in engine.ws.list_batches() if r["upload_id"] == c)
+    assert layer["time_selection"]["chosen"] == "when"
+    untimed_layer = next(r for r in engine.ws.list_batches() if r["upload_id"] == c)
+    assert not {"span", "time"} & set(untimed_layer) and untimed_layer["time_selection"]["chosen"] is None
     record, plain = (engine.ws.load_batch(r.json()["batch_id"]) for r in (crossed, static))
     assert [(e["name"], e["time_rule"]) for e in record["context"] + plain["context"]] == [("patrols", "events"), ("schools", "static")]
     assert record["context"][0]["span"] == layer["span"] and "span" not in plain["context"][0]

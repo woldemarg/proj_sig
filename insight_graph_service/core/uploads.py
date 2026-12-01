@@ -27,6 +27,8 @@ from subgroup_miner.ingestion import (
     IngestionError,
     check_counts,
     parse_baseline,
+    parse_bins,
+    parse_columns,
     parse_indicators,
     parse_ring,
     parse_tz,
@@ -35,8 +37,10 @@ from subgroup_miner.ingestion import (
     read_file,
     read_rows,
     read_times,
+    resolve_grid,
 )
 from subgroup_miner.spatial import SpatialError, locate_points, parse_geo_levels
+from subgroup_miner.temporal import check_time, resolve_time_column
 
 EMPTY_LEVEL = frozenset({"invalid_schema", "no_numeric_targets", "no_candidates", "no_viable_insights"})  # a level with nothing to mine
 GLOSSARY_VALUE_MAX = 120  # characters of one declared glossary value
@@ -419,6 +423,41 @@ def resolution(record: dict[str, Any]) -> int | None:
     return int(res) if res.isdigit() else None
 
 
+def resolve_time(
+    rows: Any,
+    time: str,
+    grid: str,
+    tz: str | None,
+    settings: Settings,
+    *,
+    locator: str | None = None,
+    table: bool = False,
+    categories: str | None = None,
+    bins: str | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """An upload's time column (docs/02_discovery.md §2.10) -> (the column, ``time=auto``'s selection). A named column
+    must carry a series of ``grid`` over the file's ``rows`` (``temporal.check_time``), else ``invalid_options``;
+    ``auto`` picks one (``temporal.resolve_time_column``) whose series every level carries — over a geo level's located
+    points (``locator``) and over every row for a table level (``table``, or no ``locator``), as VALIDATING checks them —
+    and that ``categories`` and ``bins`` do not name; the column None when none fits, the selection saying why. A
+    ``locator`` that finds no point leaves its levels to refuse the upload."""
+    bounds = settings.temporal_min_bins, settings.temporal_max_bins
+    if time != "auto":
+        times = read_times(rows, time, tz)
+        check_time(times, time, resolve_grid(times, grid), *bounds, tz=tz)
+        return time, None
+    series: list[Any] = [None] if table or not locator else []
+    if locator:
+        try:
+            lat, lon, _ = locate_points(rows, locator)
+            series.append(np.isfinite(lat) & np.isfinite(lon))
+        except SpatialError:
+            pass
+    taken = {*(parse_columns(categories) if categories else []), *parse_bins(bins)}
+    selection = resolve_time_column(rows, tz, series, grid, bounds, taken)
+    return selection["chosen"], selection
+
+
 def store_layer(
     ws: Workspace,
     name: str,
@@ -432,8 +471,9 @@ def store_layer(
     """A file kept as another type's points only (the upload's ``layer`` flag): stored, its points located once, one
     ``LAYER`` record of its own upload — never mined, never in the graph; a cross-type run reads it as a context layer
     (``cross_runs``). ``others``: the mining options sent with it, refused. ``time`` (and ``tz``) name its time column
-    and zone: the column is read once for the record's ``span``, what a run's time rule compares (``layer_time``). A file
-    without a point is not kept."""
+    and zone: the column is read once for the record's ``span``, what a run's time rule compares (``layer_time``);
+    ``auto`` picks it by its values (``temporal.resolve_time_column``: no series is checked, a layer has none) and
+    keeps the selection as ``time_selection``. A file without a point is not kept."""
     locator = (geo or "").partition("@")[0].strip()
     if not locator:
         raise PipelineError("invalid_options", "a layer needs the geo option: the columns of its points")
@@ -445,7 +485,10 @@ def store_layer(
     try:
         points = read_context(layer_name(name, ()), path, locator)[0]
         tz = parse_tz(tz)
-        times = read_times(read_file(path)[0], time, tz) if time else None
+        frame = read_file(path)[0] if time else None
+        picked = resolve_time_column(frame, tz) if time == "auto" else None
+        time = picked["chosen"] if picked else time
+        times = read_times(frame, time, tz) if time else None
     except IngestionError as exc:
         path.unlink(missing_ok=True)
         raise PipelineError(exc.code, str(exc)) from exc
@@ -462,6 +505,7 @@ def store_layer(
         **(
             {"time": time, "tz": tz, "span": [t.tz_convert(tz or "UTC").isoformat() for t in (times.min(), times.max())]} if times is not None else {}
         ),
+        **({"time_selection": picked} if picked else {}),
         "status": "LAYER",
         "stage_times": {"LAYER": created},
         "created_at": created,

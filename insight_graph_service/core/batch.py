@@ -18,7 +18,7 @@ from attractor_topology.ontology import OntologyUpdate
 from insight_contracts import Insight, Rejection, record_digest
 from subgroup_miner.config import MinerConfig
 from subgroup_miner.discovery import DiscoveryResult
-from subgroup_miner.ingestion import IngestionError, LoadedDataset
+from subgroup_miner.ingestion import LoadedDataset
 from subgroup_miner.temporal import (
     annotate,
     annotate_counts,
@@ -115,19 +115,6 @@ def series_times(loaded: LoadedDataset) -> pd.Series:
     if loaded.spatial is None:
         return loaded.time
     return loaded.time[loaded.spatial.point_cell >= 0].reset_index(drop=True)
-
-
-def check_time(times: pd.Series, column: str, grid: str, min_bins: int, max_bins: int, rows: str = "", tz: str | None = None) -> None:
-    """A time column spans at most ``max_bins`` bins of ``grid`` (``TEMPORAL_MAX_BINS``) and gives at least ``min_bins``
-    measurable ones (``TEMPORAL_MIN_BINS``, never fewer than one) — bins holding rows and covered at least half by the
-    span —, else ``invalid_options``: at upload over the file's rows, before a batch exists, and at VALIDATING over the
-    rows its series will be of (``series_times``; ``rows`` names them)."""
-    bins = calendar_bins(times, grid, max_bins, tz)[1]
-    if (filled := sum(b["rows"] > 0 and b["covered"] >= 0.5 for b in bins)) < max(min_bins, 1):
-        raise IngestionError(
-            "invalid_options",
-            f"time column '{column}'{rows}: {filled} {grid} bins measurable (rows, and half their days in the span; TEMPORAL_MIN_BINS={min_bins})",
-        )
 
 
 def annotate_batch(
