@@ -25,6 +25,7 @@ from insight_contracts.wording import column_words, condition_words, disk_words,
 from insight_graph_service.core import uploads
 from insight_graph_service.core.workspace import TERMINAL
 from insight_graph_service.server.app import create_app
+from subgroup_miner import ingestion
 from subgroup_miner.config import MinerConfig
 from subgroup_miner.context import NONE_NEARBY, ContextSource, deal, disk_sums
 from subgroup_miner.discovery import build_insights, recompute_statistics, run_discovery
@@ -146,15 +147,20 @@ def test_load_dataset_reads_a_context_file_and_refuses_one_without_points(tmp_pa
         load_dataset(target, MinerConfig(), context=[("schools", context, "auto")])
 
 
-def test_the_disk_radius_is_the_uploads_own_and_names_the_dataset(tmp_path):
-    """The cell alone by default (``DEFAULT_RING``), the cell and its six neighbours when asked: two readings of the same
-    files, two datasets."""
+def test_the_disk_radius_is_the_uploads_own_and_names_the_dataset(tmp_path, monkeypatch):
+    """The cell and its six neighbours by default (``DEFAULT_RING``), the cell alone when asked: two readings of the same
+    files, two datasets. A reading's id names its disk, never the default: when the default moves, a stored reading
+    keeps its id."""
     target, context = planted(tmp_path)
     layer = [("schools", context, "auto")]
-    cell = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer)
-    disk = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=1)
-    assert cell.dataset_id == load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=0).dataset_id
+    disk = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer)
+    cell = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=0)
+    assert disk.dataset_id == load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=1).dataset_id
     assert cell.dataset_id != disk.dataset_id  # another reading of the same files: another dataset
+    monkeypatch.setattr(ingestion, "DEFAULT_RING", 0)  # the default moves: no stored reading's id moves with it
+    monkeypatch.setattr("subgroup_miner.context.DEFAULT_RING", 0)  # read either way
+    for ring, kept in ((1, disk), (0, cell)):
+        assert load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=ring).dataset_id == kept.dataset_id
     schools = {h3.latlng_to_cell(lat, lon, RES) for lat, lon in pd.read_csv(context)[["lat", "lon"]].itertuples(index=False)}
     near = {n for s in schools for n in h3.grid_disk(s, 1)}
     for loaded, counted in ((cell, schools), (disk, near)):  # the cell alone, or the cell and its six neighbours
@@ -389,11 +395,11 @@ def test_context_files_are_refused_before_any_batch_and_leave_with_their_upload(
 def test_an_upload_reads_its_layers_on_its_own_disk(engine, tmp_path):
     target, context = planted(tmp_path)
     with TestClient(create_app(engine)) as client:
-        sent = [post_upload(client, target, ("schools.csv", context), **ring) for ring in ({"context_ring": "1"}, {})]
+        sent = [post_upload(client, target, ("schools.csv", context), **ring) for ring in ({}, {"context_ring": "0"})]
         records = [wait_batch(client, r.json()["batch_id"], timeout=300) for r in sent]
     layer = [("schools", Path(records[1]["context"][0]["path"]), "auto")]
     expected = [load_dataset(target, engine.settings.miner, geo=f"lat,lon@{RES}", context=layer, context_ring=r).dataset_id for r in (1, 0)]
-    assert [r.get("context_ring") for r in records] == [1, 0]  # the second asked for none: the cell alone, the default
+    assert [r.get("context_ring") for r in records] == [1, 0]  # the first asked for none: the cell and its six neighbours, the default
     # each read on its own disk, as a re-check reads it (the cell alone keeps no insight of this disk-wide plant)
     assert [r["dataset_id"] for r in records] == expected and [r["status"] for r in records] == ["READY", "FAILED"]
 
@@ -411,10 +417,9 @@ def upload_file(client, name: str, path: Path, geo: str, **data) -> dict[str, An
 
 
 def cross_run(client, target: str, *layers: str, **options):
-    """``POST /api/crosstype`` of ``target`` with ``layers``; the response, its batches finished when accepted. The planted
-    dependence fills a school's disk, so the runs count the layer over the cell and its six neighbours (``ring`` 1)
-    unless the call names a disk."""
-    response = client.post("/api/crosstype", json={"target": target, "layers": list(layers), "ring": 1, **options})
+    """``POST /api/crosstype`` of ``target`` with ``layers``; the response, its batches finished when accepted. No disk
+    unless the call names one: the default, the cell and its six neighbours, which the planted dependence fills."""
+    response = client.post("/api/crosstype", json={"target": target, "layers": list(layers), **options})
     if response.status_code == 202:
         for batch in response.json()["levels"].values():
             wait_batch(client, batch, timeout=300)
@@ -884,8 +889,8 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
     """The M18 acceptance case (docs/extra_funcs/spatial_analytics_multi_type/cross_dataset_analysis_architecture.md §12)
     from an empty workspace, on the shipped tables: the crimes picked in the console and read with their manifest's
     options, the bars and the 'L' stations kept as layers from the same list, each crossed with the crimes from their
-    *+ Додати шар* at its defaults — the crimes' finest level, the cell alone, shares per event. The verdict is
-    the one measured on these defaults (the cross-layer experiments of 2026-11-05): the stations' run admits nothing and its
+    *+ Додати шар* with the cell alone chosen — the crimes' finest level, shares per event. The verdict is
+    the one measured on that disk (the cross-layer experiments of 2026-11-05): the stations' run admits nothing and its
     card counts the cohorts the stations' arrangement reproduces (the fraud share M17–M19 admitted at the old disk was a
     small-cell artefact, gone per event); the bars' admits a finding, whose drawer reads the layer's verdict."""
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -934,13 +939,14 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
             page.wait_for_function(f"document.querySelector('#batches .ds-loose')?.textContent.includes('{title}')", timeout=20000)
         layers = {b["filename"]: b["upload_id"] for b in engine.ws.list_batches() if b["status"] == "LAYER"}
         runs = {}
-        for name in ("chicago_bars.csv", "chicago_l_stations.csv"):  # under the crimes: their finest level, the default disk
+        for name in ("chicago_bars.csv", "chicago_l_stations.csv"):  # under the crimes: their finest level, the cell alone
             page.click(".ds-link")
+            page.select_option("#link-ring", "0")  # one choice off the default: the bars' finding lives in the cell itself
             page.click("#link-pick summary")
             page.click(f".link-opt[data-layer='{layers[name]}']")
             page.click("#link-go")
             runs[name] = finished(cross=[layers[name]])
-            assert (runs[name]["level"], runs[name]["context_ring"]) == ("9", 0)  # the cell alone: the default disk
+            assert (runs[name]["level"], runs[name]["context_ring"]) == ("9", 0)  # the cell alone, chosen
         page.evaluate("refreshBatches()")
         bars, stations = runs["chicago_bars.csv"], runs["chicago_l_stations.csv"]
         # the stations: nothing admitted, the cohorts their arrangement within parent cells reproduces counted on the card
