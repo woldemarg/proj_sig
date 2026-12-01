@@ -177,7 +177,7 @@ Consolidation pass (after the implementation todos, before handoff), scoped to t
 - sweep legacy terms (glossary: `docs/current_docs/11_reference.md` §11.1) and re-measure quoted numbers if the statistics changed;
 - run **`scripts/check.py`** and confirm it passed.
 
-Review: asked to review a commit, a PR, a branch or a milestone, follow `.claude/skills/sig-review/SKILL.md` (in Claude Code `/sig-review <target>`). A review writes reports to `review-reports/`, never code.
+Review: asked to review a commit, a PR, a branch, a milestone, or the uncommitted working tree, follow `.claude/skills/sig-review/SKILL.md` (in Claude Code `/sig-review <target>`). A review of a commit, PR, branch or milestone writes reports to `review-reports/` and does not change code. A self-review of the working tree follows that skill's self-review mode.
 
 After a push to a branch with a pull request, CI has the last word: `gh pr checks --watch`; a red job is fixed (or reported with its log) before the work is called done.
 

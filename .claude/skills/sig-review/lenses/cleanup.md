@@ -1,80 +1,59 @@
-# Lens: cleanup (ponytail)
+# Lens: cleanup
 
-Report: `06-ponytail-cleanup.md`. Apply `../SKILL.md`; the self-review and report below replace its §5 and §7. Run it after the additive lenses and the system pass. A wrong formula, place, path, record, period or screen is that lens's finding, not dead code. Do not re-report it.
+Report: `09-cleanup.md`. Finding ids: `CLN-01`, `CLN-02`, … Apply `../SKILL.md` §3–§7. Do not invent a report format.
 
-## 1. Task
+Run this lens after the additive lenses and `system`. Severity for a confirmed dead or duplicated path is `LOW` or `IMPROVEMENT`. Do not use a higher severity here.
 
-Search for safe cleanup and simplification of the target's code.
+## Ownership
 
-If a `ponytail` skill is available to you (for example `ponytail-review`), load it, read its current instructions and follow its analysis and validation procedure; do not invent capabilities it does not describe. If it is not available, say so in the report, apply the criteria below, and do not claim a ponytail review was run.
+**Mine**
 
-## 2. Scope
+- Dead code, a duplicated implementation, a needless conversion, an obsolete path, a needless abstraction, an unneeded dependency, a redundant check.
+- Code whose only cost is maintenance, with behaviour unchanged.
 
-Only the code of the target and its necessary dependencies. Look for:
+**Hand off** — one `Cross-domain dependency` line, status `NEEDS_CLARIFICATION`, then stop.
 
-- dead or effectively unused code;
-- repeated implementations of the same logic;
-- duplication between components or PRs;
-- redundant computations and conversions;
-- needless intermediate structures;
-- obsolete execution paths;
-- needless abstractions;
-- unneeded dependencies;
-- redundant checks;
-- code that makes maintenance harder with no practical benefit.
+- A wrong formula → `math`
+- A wrong place → `geo`
+- A wrong in-memory walk → `graph`
+- A wrong or leaked record → `data`
+- A wrong calendar → `temporal`
+- A wrong screen → `ux`
+- A prompt that contradicts another prompt → `prompts`
+- A wrong call order or a wrong response → `system`
 
-`AGENTS.md` §2 and §8 (the consolidation pass) are this repository's own cleanup rules.
+A wrong behaviour is not dead code. Do not re-file it here.
 
-## 3. When removal or simplification is safe
+## Contract sources
 
-Code is not redundant just because it has no obvious direct callers. Before concluding, check whether it can be used through:
+Read `../CONTEXT_MAP.md`, the `cleanup` rows, before this checklist. Those rows are requirements. If a file or chapter named there is absent, say so and apply only the invariants below.
 
-- the public API (the HTTP API, `insight_contracts`);
-- external clients;
-- dynamic registration;
-- dependency injection;
-- configuration (settings read from the environment);
-- reflection or other dynamic access;
-- integrations, plugins or serialisation (journal and snapshot records, the Neo4j mirror);
-- tests or backward-compatibility contracts.
+Optional. If a `ponytail-review` skill is already loaded, its criteria may support a candidate. Do not search for that skill when it is not already available, and do not claim it ran. This checklist is enough.
 
-Do not propose removing code whose role is not established. Classify:
+## Verification checklist
 
-- **Confirmed dead code** — non-use is sufficiently confirmed;
-- **Redundant implementation** — the duplication has concrete evidence;
-- **Safe simplification** — keeps contracts and behaviour;
-- **Potential improvement** — there is a reason to optimise, but more evidence is needed.
+Apply every project invariant in the `cleanup` rows. Then apply the invariants below. Both are mandatory. Stay inside the change and the dependency a deletion would break.
 
-## 4. What good cleanup means
+1. The code is unused through the public API, dynamic registration, configuration, serialisation, plugins and tests, not only through a direct caller. If that is not established, do not recommend deletion. Record the open question.
+2. A duplicated implementation has two concrete sites and one behaviour. Name both.
+3. A simplification keeps the contracts and the behaviour. No rewrite whose only effect is fewer lines.
+4. Classify each candidate as one of: confirmed dead code, redundant implementation, safe simplification, potential improvement (more evidence needed).
+5. Before recommending a deletion, answer: is an indirect use missed, does the change help in practice, do public and internal behaviour stay, and how is that checked?
 
-For each candidate explain why the code can be removed or simplified, what that improves and how to confirm behaviour is kept. No cosmetic refactoring just to cut lines.
+## Exclusions
 
-Do not change code or tests, delete files, commit or open a PR.
+- A defect of behaviour. Hand it off.
+- A cosmetic preference.
+- Code whose role is not established.
+- A deletion you cannot show is safe.
 
-## 5. Self-review
+## Required evidence
 
-- Is the code really not needed?
-- Are indirect dependencies missed?
-- Does the simplification bring a practical benefit?
-- Is public and internal behaviour kept?
-- Can the safety of the change be verified?
+When you fill **Evidence** and **Reproduction scenario** in the `SKILL.md` §6 template, include:
 
-Drop unconfirmed recommendations.
+- the site, and the other site when it is a duplicate;
+- the search that shows it is unused or repeated (callers, serialisation, tests);
+- the behaviour that must stay the same;
+- the check that confirms the deletion is safe.
 
-## 6. Report
-
-For each finding:
-
-- ID;
-- severity;
-- exact location in the code;
-- the redundant or duplicated implementation;
-- evidence;
-- why it is not needed or what harm it does;
-- the recommended simplification;
-- dependencies to take into account;
-- a test or other way to confirm the change is safe;
-- confidence;
-- cross-domain dependency, if any.
-
-Where evidence is insufficient, do not recommend deletion; record the question that needs checking.
+Synthesis files these findings only in its cleanup section. They are not functional findings.

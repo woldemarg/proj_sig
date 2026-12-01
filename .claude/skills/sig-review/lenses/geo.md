@@ -1,56 +1,48 @@
 # Lens: place
 
-Report: `02-geospatial.md`. Apply the rules of `../SKILL.md`.
+Report: `02-geo.md`. Finding ids: `GEO-01`, `GEO-02`, … Apply `../SKILL.md` §3–§7. Do not invent a report format.
 
-Review place: does the system interpret coordinates, cells, geometries and geographic relations as the same place throughout?
+## Ownership
 
-`docs/current_docs/02_discovery.md` §2.9 and `docs/current_docs/06_graph_and_storage.md` §6.1 (the spatial plane) are the contract. H3 is the index the code uses; do not assume another. Spatial statistics (Moran's I, `n_eff`, a lift, a false-discovery cut, a band's quarters) belong to the `math` lens. Whether a place fact survives a file or a service call belongs to `data` and `system`. What the map looks like belongs to `ux`.
+**Mine**
 
-## What to check
+- Coordinates, cells, geometries, containment, distance and area units, and whether two operations name the same place.
 
-### 1. Coordinates
+**Hand off** — one `Cross-domain dependency` line, status `NEEDS_CLARIFICATION`, then stop.
 
-- Are latitude and longitude in the same order in the input, the cell, GeoJSON and the API (GeoJSON is `[lon, lat]`)?
-- Are degrees mixed with linear units (metres, kilometres) without the conversion the chapter states?
-- Does a missing or invalid coordinate locate a point nowhere, rather than at a default?
-- Is a zone's axis order the one the parser documents (`cells`, `bbox`, a polygon ring, `{center, radius_m}`)?
+- Spatial statistics (Moran's I, `n_eff`, a lift, a false-discovery cut) → `math`
+- The bytes of a GeoJSON file or a dropped field → `data`
+- A place fact lost between services → `system`
+- What the map looks like → `ux`
+- Unused code → `cleanup`
 
-### 2. Cells and regions
+## Contract sources
 
-Check the operations the change actually uses:
+Read `../CONTEXT_MAP.md`, the `geo` rows, before this checklist. Those rows are requirements. If a file or chapter named there is absent, say so and apply only the invariants below.
 
-- a point's cell at the stated resolution;
-- a coarser region by the cell's centre, including the centre-tie rule;
-- a disk of `ring` 0, 1 or 2 as a set of cells;
-- a footprint, a cell boundary, a ring that crosses ±180°;
-- a zone overlap: which cells a geometry contains.
+## Verification checklist
 
-A parent that does not contain the centre, or a neighbour counted from a different ring than the one stored, is a wrong place. Euclidean distance on raw latitude and longitude is not a ground distance.
+Apply every project invariant in the `geo` rows. Then apply the invariants below. Both are mandatory.
 
-### 3. Edge cases
+1. Latitude and longitude stay in the order the contract states, in the input, the cell, the geometry and the API. GeoJSON is `[lon, lat]` unless the contract says otherwise.
+2. Degrees are not mixed with metres or kilometres without the conversion the contract states. Euclidean distance on raw latitude and longitude is not a ground distance.
+3. A missing or invalid coordinate locates a point nowhere, not at a default.
+4. A point's cell, the coarser region of that cell's centre (including the centre-tie rule), a disk of the stated ring, and the cells a zone contains are one place. A parent that does not contain the centre, or a neighbour taken from a different ring than the one stored, is a wrong place.
+5. A cell or a bbox across the antimeridian (`west > east`), a centre on a region boundary, an empty geometry, and a resolution the contract refuses are handled as the contract says. Do not demand a case the contract excludes. Check that the exclusion still holds.
+6. A grid, a resolution or a ring does not change silently between two operations that both decide "where".
 
-- a cell or a bbox across the antimeridian (`west > east`);
-- a centre on a region boundary;
-- an empty or invalid geometry;
-- a resolution the chapter refuses.
+## Exclusions
 
-Do not demand a case the chapters exclude. Check that the exclusion still holds.
+- A statistic computed on the right cells.
+- A field that was never stored, or a response that is stale. Name `data` or `system`.
+- The map's colours, order, or labels.
+- An unknown coordinate contract. That is an uncertainty, not a confirmed defect.
 
-### 4. The same place
+## Required evidence
 
-Two operations in this lens's code that decide "where" must agree: the cell a point was indexed to, the region that holds that centre, the cells a zone returns. A grid, a resolution or a ring must not change silently between them.
+When you fill **Evidence** and **Reproduction scenario** in the `SKILL.md` §6 template, include:
 
-A disagreement that is a dropped field or a stale response is not this lens.
-
-## Expected result
-
-For each finding:
-
-- the place operation;
-- the coordinate or cell rule, if established;
-- where it goes wrong;
-- a concrete location (a point, a cell, a bbox) that shows the wrong place;
-- the fix;
-- control coordinates that tell the right cell from the wrong one.
-
-An unknown coordinate contract is an uncertainty, not a confirmed defect.
+- the place operation (cell, parent, ring, containment, distance);
+- the axis-order or cell rule, or `Not established`;
+- one concrete location (a point, a cell, or a bbox) that lands in the wrong place;
+- control coordinates that separate the right cell from the wrong one.
