@@ -12,8 +12,6 @@ from typing import Any
 
 import pytest
 
-from insight_graph_service.core.workspace import TERMINAL
-
 DEMO = Path(__file__).resolve().parent.parent / "data" / "demo"
 ABOUT = 'Події міста за рік.\nКожен рядок — одна подія з датою, місцем і типом; тип — як у реєстрі, "як є".'
 
@@ -27,7 +25,7 @@ def test_a_person_reaches_a_layer_insight_with_one_type_picked_and_nothing_else_
     insight and its prompt quotes the document, and a question to ADS sends the document quoted in ``metadata.md``."""
     sync_api = pytest.importorskip("playwright.sync_api")
     import httpx
-    from conftest import make_engine, serve, stack
+    from conftest import make_engine, serve, settled, stack
     from dev import chromium
     from test_ads_bridge import upstream
 
@@ -35,14 +33,6 @@ def test_a_person_reaches_a_layer_insight_with_one_type_picked_and_nothing_else_
     if exe is None:
         pytest.skip("no local Chromium for Playwright")
     engine = make_engine(cfg)
-
-    def finished(**match: Any) -> dict[str, Any]:
-        deadline = time.time() + 300
-        done: list[dict[str, Any]]
-        while not (done := [b for b in engine.ws.list_batches() if all(b.get(k) == v for k, v in match.items()) and b["status"] in TERMINAL]):
-            assert time.time() < deadline, f"no finished batch with {match}"
-            time.sleep(0.5)
-        return done[-1]
 
     seen: dict[str, Any] = {}
     quoted = json.dumps(ABOUT, ensure_ascii=False)
@@ -59,7 +49,7 @@ def test_a_person_reaches_a_layer_insight_with_one_type_picked_and_nothing_else_
             page.wait_for_function("document.getElementById('role-events').checked", timeout=5000)  # its header proposes events
             assert page.is_checked("#role-events") and page.is_checked("#use-time") and page.input_value("#time") == "auto"
             page.click("#upload-btn")
-            base = finished(filename="chicago_crimes.csv", level="9")
+            base = settled(engine, filename="chicago_crimes.csv", level="9")
             assert base["status"] == "READY" and base["time"] == "crime_date" and base["time_selection"]["chosen"] == "crime_date"
             page.wait_for_function("document.querySelector('.ds-time')?.textContent.includes('час: crime_date · авто')", timeout=30000)
             page.click(".ds-link")
@@ -69,22 +59,22 @@ def test_a_person_reaches_a_layer_insight_with_one_type_picked_and_nothing_else_
             page.click(".tp-opt:has(.tp[data-v='crime=theft'])")  # the one choice: the type to count
             page.click("#link-title")
             page.click("#link-go")
-            layer = finished(filename="chicago_crashes.csv", status="LAYER")
+            layer = settled(engine, filename="chicago_crashes.csv", status="LAYER")
             assert layer["time"] == "crash_date"  # the layer's date by its values
-            run = finished(cross=[layer["upload_id"]])
+            run = settled(engine, cross=[layer["upload_id"]])
             assert (run["status"], run["level"], run["context_ring"]) == ("READY", "9", 1)  # the base's finest level, the default disk
             theft = [x for x in engine.ws.patterns() if x["dataset_id"] == run["dataset_id"] and x["target"] == "count_crime_theft"]
             assert theft and all(any(c["attribute"] == "context_chicago_crashes_band" for c in x["conditions"]) for x in theft)
             with page.expect_file_chooser() as chooser:  # free text: the dataset's description, written on the upload's readings
-                page.click(".ds-group[data-upload] .ds-doc >> nth=0")
+                page.click(f".ds-doc[data-doc='{base['upload_id']}']")
             chooser.value.set_files(files=[{"name": "about.txt", "mimeType": "text/plain", "buffer": ABOUT.encode()}])
             page.wait_for_selector(".ds-docs", timeout=20000)
             assert "документ · текст" in page.inner_text(".ds-docs")
             question = engine.graph().nodes[theft[0]["id"]]["label"]
-            cited = {c["pattern_id"] for c in client.post("/api/search", json={"question": question}).json()["citations"].values()}
-            assert theft[0]["id"] in cited and quoted in engine.search(question).payload().evidence_prompt  # the graph's chat
+            hit = client.post("/api/search", json={"question": question}).json()  # what the graph's chat is given
+            assert theft[0]["id"] in {c["pattern_id"] for c in hit["citations"].values()} and quoted in hit["evidence_prompt"]
             ask = {
-                "question": "Де найбільше крадіжок біля аварій?",
+                "question": "Де найбільше подій?",
                 "tables": [{"dataset_id": base["dataset_id"], "filename": "chicago_crimes.csv", "resolution": 9}],
             }
             job = client.post("/api/ads/jobs", json=ask).json()["job_id"]

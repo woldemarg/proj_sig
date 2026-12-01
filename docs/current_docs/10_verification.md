@@ -8,7 +8,7 @@
 
 ## 10.1 Test map
 
-355 collected tests in 34 files (322 functions; the embedding contract runs for both the hashing double and the real model, and two wording tests over a table of cases). `python -m pytest` from the repository root; about two minutes with the model and browser tests.
+484 collected tests in 48 files (447 functions; the embedding contract runs for both the hashing double and the real model, and two wording tests over a table of cases). `python -m pytest` from the repository root; about two minutes with the model and browser tests.
 
 | Transition or contract | File (tests) | What is asserted |
 |---|---|---|
@@ -70,8 +70,8 @@
 - **Answers in-process.** `conftest.ask(engine, question, llm)` composes an answer in-process as the two services compose it over HTTP: `narration.answer(engine.evidence(question), llm)`.
 
 **Markers.**
-- `model` (7 tests) — skipped automatically when the model folder lacks `modules.json`.
-- `browser` (1 test) — skipped without Playwright and an installed Chromium.
+- `model` (9 tests) — skipped automatically when the model folder lacks `modules.json`.
+- `browser` (31 tests) — skipped without Playwright and an installed Chromium.
 
 `pytest.ini` pins `-n auto --dist loadgroup --basetemp=.pytest_tmp -p no:cacheprovider` and puts `tests` and `scripts` on the import path: pytest-xdist spreads the tests over every core and keeps the `model` tests on one worker (one copy of the model in memory), each worker under its own `.pytest_tmp/popen-gw<N>/` (`-n0` runs them in one process, for a debugger).
 

@@ -222,6 +222,17 @@ class Crash(BaseException):
     """The process dies mid-write: no except-handler runs (the recovery and deletion tests raise it)."""
 
 
+def settled(engine, **match: Any) -> dict[str, Any]:
+    """The latest finished batch whose record holds every ``match`` value: a browser test's wait on what the console
+    queued."""
+    deadline = time.time() + 300
+    done: list[dict[str, Any]]
+    while not (done := [b for b in engine.ws.list_batches() if all(b.get(k) == v for k, v in match.items()) and b["status"] in TERMINAL]):
+        assert time.time() < deadline, f"no finished batch with {match}"
+        time.sleep(0.5)
+    return done[-1]
+
+
 def wait_batch(client, batch_id: str, timeout: float = 60) -> dict[str, Any]:
     """``GET /api/batches/{id}`` until the batch is terminal; fails after ``timeout`` seconds. A batch the app's worker
     runs ends inside its test: one running on would meet the next test's patches."""

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +12,7 @@ import h3
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import evidence_item, toy_insight, wait_batch
+from conftest import evidence_item, settled, toy_insight, wait_batch
 from fastapi.testclient import TestClient
 
 from graph_query_engine.evidence import Evidence, _datasets
@@ -904,14 +903,6 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
     engine = make_engine(cfg)
     port, app = stack(engine)
 
-    def finished(**match) -> dict[str, Any]:
-        deadline = time.time() + 300
-        done: list[dict[str, Any]]
-        while not (done := [b for b in engine.ws.list_batches() if all(b.get(k) == v for k, v in match.items()) and b["status"] in TERMINAL]):
-            assert time.time() < deadline, f"no finished batch with {match}"
-            time.sleep(0.5)
-        return done[-1]
-
     with serve(app, port=port) as url, httpx.Client(base_url=url, timeout=120) as client, sync_api.sync_playwright() as p:
         page = p.chromium.launch(executable_path=exe).new_page(viewport={"width": 1500, "height": 900})
         page.add_init_script("localStorage.setItem('sig-dev', 'on')")  # the developer mode: the graph and the technical fields
@@ -929,7 +920,7 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
         page.select_option("#sample", "chicago_crimes")
         assert page.is_disabled("#table") and not page.is_checked("#table")
         page.click("#upload-btn")
-        crimes = finished(filename="chicago_crimes.csv")
+        crimes = settled(engine, filename="chicago_crimes.csv")
         assert (crimes["status"], crimes["level"]) == ("READY", "9")
         for key, title in (("chicago_bars", "Бари"), ("chicago_l_stations", "Станції")):  # kept as layers from the shipped list: the role proposed
             page.click("#add-btn")
@@ -945,7 +936,7 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
             page.click("#link-pick summary")
             page.click(f".link-opt[data-layer='{layers[name]}']")
             page.click("#link-go")
-            runs[name] = finished(cross=[layers[name]])
+            runs[name] = settled(engine, cross=[layers[name]])
             assert (runs[name]["level"], runs[name]["context_ring"]) == ("9", 0)  # the cell alone, chosen
         page.evaluate("refreshBatches()")
         bars, stations = runs["chicago_bars.csv"], runs["chicago_l_stations.csv"]
@@ -969,10 +960,10 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
         page.evaluate("document.querySelector('#where').closest('details').open = true")
         page.fill("#where", "crime=robbery")
         page.click("#upload-btn")
-        robbery = finished(filename="chicago_crimes.csv", where="crime=robbery")
+        robbery = settled(engine, filename="chicago_crimes.csv", where="crime=robbery")
         page.wait_for_function("document.getElementById('batches').textContent.includes('· crime=robbery')", timeout=20000)
         cross_run(client, robbery["upload_id"], layers["chicago_bars.csv"], ring=0)
-        frequency = finished(cross=[layers["chicago_bars.csv"]], upload_id=robbery["upload_id"])
+        frequency = settled(engine, cross=[layers["chicago_bars.csv"]], upload_id=robbery["upload_id"])
         page.evaluate("refreshBatches()")
         card = page.wait_for_selector(".ds-group:has-text('crime=robbery') .ds.layer", timeout=20000).inner_text()  # under the robbery reading
         assert frequency["status"] in TERMINAL and "Помилка" not in card and "Спробуйте" not in card

@@ -385,7 +385,7 @@ def reading(record: dict[str, Any]) -> dict[str, Any]:
         "grid": record.get("grid"),
         "tz": record.get("tz"),
         "context": context_files(record),
-        "context_ring": record.get("context_ring", 1),
+        "context_ring": record.get("context_ring"),  # a record with a layer carries it; none: parse_ring's default
         "where": record.get("where"),
         "count_values": [f"{c['column']}={c['value']}" for c in record.get("count_values", []) if c["status"] == "ok"],  # a geo level's
         "baseline": record.get("baseline"),
