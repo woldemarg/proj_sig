@@ -103,3 +103,14 @@ def test_time_auto_reads_every_row_once_and_checks_the_rows_each_level_counts(en
     frame.to_csv(path, index=False)
     (level,) = upload_levels(engine, path, geo="latitude,longitude@8", time="auto")
     assert level["status"] == "READY" and "time" not in level and level["time_selection"]["chosen"] is None
+
+
+def test_time_auto_decides_on_the_rows_read_not_on_their_rounded_share():
+    """Three date columns a row apart around half of 40,001 rows: every share is written 0.5, yet the one under half is
+    refused and, of the two that fit, the one with a row more is picked, though it comes last."""
+    rows = 40_001
+    stamps = pd.Series(pd.date_range("2031-01-01", periods=rows, freq="h").strftime("%Y-%m-%d %H:%M:%S"))
+    frame = pd.DataFrame({name: stamps.where(np.arange(rows) < read) for name, read in (("closed", 20_000), ("opened", 20_001), ("seen", 20_002))})
+    picked = resolve_time_column(frame)
+    assert picked["read"] == {"closed": 0.5, "opened": 0.5, "seen": 0.5}
+    assert (picked["chosen"], picked["fits"]) == ("seen", ["seen", "opened"]) and "20,000 of 40,001 rows" in picked["refused"]["closed"]

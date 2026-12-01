@@ -111,11 +111,11 @@ def resolve_time_column(
     ``{chosen, fits, read, refused}``: ``fits`` the columns that fit, best first, ``chosen`` the first (None without
     one), ``read`` each date column's share of rows read, ``refused`` why a date column does not fit."""
 
-    def fault(column: str, share: float) -> str | None:
+    def fault(column: str, count: int) -> str | None:
         if column in taken:
             return "named for another role (categories or bins)"
-        if share < TIME_MIN_READ:
-            return f"{share:.0%} of the rows read as times (TIME_MIN_READ {TIME_MIN_READ:.0%})"
+        if count < TIME_MIN_READ * max(len(rows), 1):  # an empty table reads none
+            return f"{count:,} of {len(rows):,} rows read as times (TIME_MIN_READ {TIME_MIN_READ:.0%})"
         times = read_times(rows, column, tz)
         if times.min() == times.max():
             return "one instant: no period"
@@ -127,15 +127,16 @@ def resolve_time_column(
             return str(exc)
         return None
 
-    read: dict[str, float] = {}
+    counts: dict[str, int] = {}  # the rows read: what the choice is made on (a share rounded for the record ties columns a row apart)
     refused: dict[str, str] = {}
     for column in map(str, rows.columns):
         if (parsed := _as_datetime(rows[column])) is None:
             continue
-        read[column] = round(int(parsed.notna().sum()) / max(len(rows), 1), 4)
-        if why := fault(column, read[column]):
+        counts[column] = int(parsed.notna().sum())
+        if why := fault(column, counts[column]):
             refused[column] = why
-    fits = sorted((c for c in read if c not in refused), key=lambda c: -read[c])  # stable: the earlier column on a tie
+    fits = sorted((c for c in counts if c not in refused), key=lambda c: -counts[c])  # stable: the earlier column on a tie
+    read = {c: round(n / max(len(rows), 1), 4) for c, n in counts.items()}
     return {"chosen": fits[0] if fits else None, "fits": fits, "read": read, "refused": refused}
 
 
