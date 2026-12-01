@@ -223,16 +223,19 @@ def locate_points(frame: pd.DataFrame, locator: str) -> tuple[np.ndarray, np.nda
         if first & LON_NAMES and not first & LAT_NAMES and second & LAT_NAMES and not second & LON_NAMES:
             names.reverse()  # `longitude,latitude`: in range either way, so position alone would swap the axes silently
         lat, lon = (pd.to_numeric(frame[c], errors="coerce").to_numpy(dtype=float) for c in names)
-        return (*_in_range(lat, lon), names)
+        lat, lon = _in_range(lat, lon)
+        return lat, lon, names
     if locator != "auto":
         if locator not in frame.columns:
             raise SpatialError(f"Geo column not in dataset: {locator}")
-        return (*parse_points(frame[locator]), [locator])
+        lat, lon = parse_points(frame[locator])
+        return lat, lon, [locator]
     for col in frame.columns:
         if frame[col].dtype.kind in "OSU" or isinstance(frame[col].dtype, pd.StringDtype):
             sample = frame[col].dropna().head(200)
             if len(sample) and np.isfinite(parse_points(sample)[0]).mean() >= POINT_PARSE_SHARE:
-                return (*parse_points(frame[col]), [col])
+                lat, lon = parse_points(frame[col])
+                return lat, lon, [col]
     numeric = [c for c in frame.columns if pd.api.types.is_numeric_dtype(frame[c])]
     lats = [c for c in numeric if _tokens(str(c)) & LAT_NAMES]
     lons = [c for c in numeric if _tokens(str(c)) & LON_NAMES]
