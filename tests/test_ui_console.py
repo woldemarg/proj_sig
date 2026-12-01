@@ -88,6 +88,14 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
         assert "колонки з датами не знайдено · авто" in page.evaluate(
             "uploadTime([{ time_selection: { chosen: null, fits: [], read: {}, refused: {} } }])"
         )
+        tree = page.evaluate(  # two readings of one file with other dates, a run reading a layer with dates
+            "uploadGroup([{ batch_id: 'g1', dataset_id: 'd1', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, time: 'opened' },"
+            " { batch_id: 'g2', dataset_id: 'd2', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, time: 'closed' },"
+            " { batch_id: 'r', dataset_id: 'dr', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, cross: ['L'],"
+            " context: [{ name: 'visits', time: 'seen_at' }], disk_words: 'у самій комірці' }], false)"
+        )
+        assert "рівень 9 · час: opened" in tree and "рівень 9 · час: closed" in tree and "ds-time" not in tree  # each its own date
+        assert "у самій комірці · час шару: seen_at" in tree  # a run names its layer's date
         page.click("#add-btn")
         assert page.is_disabled("#role-events")  # nothing picked: no role to confirm
         page.evaluate(
@@ -112,7 +120,7 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
         assert page.input_value("#geo") == "auto@auto" and page.is_enabled("#role-table")
         assert page.evaluate(mirror) == [True, ""]  # the date switch on, the column left to its values
         page.evaluate("document.body.classList.remove('dev')")  # the person's time switch: on, a column may be named
-        assert page.is_visible("#time-user") and page.get_attribute("#time-user", "placeholder") == "автоматично"
+        assert page.is_visible("#time-user") and page.get_attribute("#time-user", "placeholder") == "автоматично або назва колонки"
         assert page.input_value("#geo-user") == "auto@auto"  # events: the level asked
         page.fill("#geo-user", "auto@7")
         assert page.input_value("#geo") == "auto@7"
@@ -514,9 +522,13 @@ def test_the_rail_tree_shows_a_levels_runs_once_and_deletes_with_care(cfg):
         page.evaluate(f"({delete})([__twin[1], __twin[2], __twin[3]])")
         assert page.inner_text("#upload-msg").startswith("Видалено не все: busy")
         page.evaluate(
-            "() => { window.__fail = false; S.batches = __twin; openLink('B-dA'); $('link-counts').value = 'kind=a'; $('link-ring').value = '2'; }"
+            "() => { window.__fail = false; S.batches = __twin; openLink('B-dA'); $('link-counts').value = 'kind=a'; $('link-ring').value = '2'; $('link-time').value = 'seen_at'; }"
         )
         page.evaluate("runLink({ layer: 'L' })")
         page.wait_for_function("$('link-msg').textContent === 'refused'", timeout=10000)
-        assert page.evaluate("[$('link-counts').value, $('link-ring').value]") == ["kind=a", "2"]  # as picked, not reset to the default
+        assert page.evaluate("[$('link-counts').value, $('link-ring').value, $('link-time').value]") == [
+            "kind=a",
+            "2",
+            "seen_at",
+        ]  # as picked, not reset
     assert not errors, errors

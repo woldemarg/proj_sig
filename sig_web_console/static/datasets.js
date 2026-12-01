@@ -162,7 +162,8 @@ function uploadGroup(cards, busy) {
   const levels = cards.filter((b) => !b.cross), runs = cards.filter((b) => b.cross);
   const ready = levels.filter((b) => b.status === "READY").length, neutral = (b) => ready > 0 && emptyLevel(b);
   const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable);  // finest first
-  const layer = (r) => dsRow(r, [runLayers(r), `рівень ${r.level}`, r.disk_words].filter(Boolean).join(" · "), busy, { neutral: verdict(r), layer: r.cross[0] });  // its level and disk
+  const layerTime = (r) => (r.context || []).find((c) => c.time)?.time;  // an event layer's date column
+  const layer = (r) => dsRow(r, [runLayers(r), `рівень ${r.level}`, r.disk_words, layerTime(r) && `час шару: ${layerTime(r)}`].filter(Boolean).join(" · "), busy, { neutral: verdict(r), layer: r.cross[0] });  // its level, disk and the layer's date
   const owner = (r) => levels.find((b) => b.level === r.level && b.status === "READY") || levels.find((b) => b.level === r.level);  // two readings of one level: the first READY one shows its runs
   const under = (b) => {
     const kids = runs.filter((r) => owner(r) === b).map(layer).join("") +
@@ -171,11 +172,12 @@ function uploadGroup(cards, busy) {
   };
   const astray = runs.filter((r) => !owner(r));  // a run whose level is gone
   const name = titleOf(lead) + (lead.where ? ` · ${lead.where}` : "");
-  const [doc, docLine] = uploadDoc(levels, busy), timeLine = uploadTime(levels);
+  const split = new Set(levels.map((b) => b.time || "")).size > 1;  // a reading with another date column: each level names its own
+  const [doc, docLine] = uploadDoc(levels, busy), timeLine = split ? "" : uploadTime(levels);
   const whole = levels.length > 1 ? binOf([...levels, ...astray].map((b) => b.dataset_id || b.batch_id), name, busy, "Прибрати з бази знань увесь файл: усі його рівні й шари") : "";
   const body = levels.length === 1 ? dsRow(levels[0], datasetName(levels[0]), busy, { tools: doc }) + timeLine + docLine + under(levels[0])
     : `<div class="ds-group-head"><span class="ds-name">${esc(name)}</span>${doc}${whole}</div>` + timeLine + docLine +
-      (levels.length ? `<div class="ds-kids">${levels.map((b) => dsRow(b, geoLevel(b) ? `мапа · рівень ${b.level}` : "таблиця", busy, { neutral: neutral(b) }) + under(b)).join("")}</div>` : "");
+      (levels.length ? `<div class="ds-kids">${levels.map((b) => dsRow(b, (geoLevel(b) ? `мапа · рівень ${b.level}` : "таблиця") + (split ? ` · час: ${b.time || "без дати"}` : ""), busy, { neutral: neutral(b) }) + under(b)).join("")}</div>` : "");
   return `<div class="ds-group" data-upload="${esc(lead.upload_id)}">${body}${astray.length ? `<div class="ds-kids">${astray.map(layer).join("")}</div>` : ""}</div>`;
 }
 
@@ -366,7 +368,7 @@ function openLink(batchId) {
   const stored = new Map(S.batches.filter((x) => x.upload_id !== b.upload_id && !x.cross && (x.status === "LAYER" || (x.status === "READY" && geoLevel(x)))).map((x) => [x.upload_id, x]));
   const kept = new Set([...stored.values()].map((x) => stem(x.filename)));
   const opt = (attr, value, label, note, done = false, devOnly = false) =>
-    `<button type="button" class="link-opt" data-${attr}="${esc(value)}"${devOnly ? " data-dev" : ""}>${esc(label)}<span class="muted">${esc(done ? ["уже додано", ...done.filter(Boolean)].join(" · ") : note)}</span></button>`;  // the same disk again ends SKIPPED
+    `<button type="button" class="link-opt" data-${attr}="${esc(value)}"${devOnly ? " data-dev" : ""}>${esc(label)}<span class="muted">${esc(done ? ["уже додано", ...new Set(done.filter(Boolean))].join(" · ") : note)}</span></button>`;  // the same disk again ends SKIPPED
   $("link-dialog").dataset.batch = batchId;
   $("link-dialog").dataset.target = b.dataset_id || b.upload_id;  // the reading the row stands for
   $("link-title").textContent = `Додати шар · ${datasetName(b)}`;
@@ -390,7 +392,8 @@ function pickLink(el) {
   $("link-pick").open = false;
   $("link-pick-sum").textContent = el ? el.firstChild.textContent : "— не обрано —";
   $("link-pick-sum").classList.toggle("none", !el);
-  const held = el && el.dataset.layer ? S.batches.find((x) => x.upload_id === el.dataset.layer && !x.cross) : null;  // a stored layer: its date as stored
+  const shipped = el && el.dataset.sample ? (S.samples[el.dataset.sample] || {}).options || {} : null;  // a shipped set: its manifest's date
+  const held = el && el.dataset.layer ? S.batches.find((x) => x.upload_id === el.dataset.layer && !x.cross) : shipped && shipped.time ? shipped : null;  // a stored layer: its date as stored
   $("link-time-opt").hidden = !!held; $("link-time-held").hidden = !held;
   if (held) $("link-time-held").textContent = held.time ? `Дата подій шару: ${held.time}` : "Шар без дати: його точки читаються як незмінні";
   $("link-file-name").textContent = ($("link-file").files[0] || {}).name || "";
@@ -407,7 +410,7 @@ async function runLink(src) {
     if (!layer) {
       const fd = new FormData();
       if (src.file) fd.append("file", src.file); else fd.append("demo", src.sample);
-      const asked = $("link-use-time").checked ? $("link-time").value.trim() || "auto" : "";  // a new file: its date, picked unless named
+      const asked = timeAsked($("link-use-time"), $("link-time"));  // a new file: its date, picked unless named
       fd.append("layer", "true"); fd.append("geo", o.geo || "auto"); fd.append("time", o.time || asked); fd.append("tz", o.tz || "");
       layer = (await api("/api/upload", { method: "POST", body: fd })).upload_id;
     }
@@ -417,9 +420,10 @@ async function runLink(src) {
     S.linkRun = run.batch_id;
     refreshBatches();
   } catch (err) {
-    const counts = $("link-counts").value, ring = $("link-ring").value;
+    const counts = $("link-counts").value, ring = $("link-ring").value, timed = $("link-use-time").checked, column = $("link-time").value;
     await refreshBatches(); openLink(batchId);  // a layer kept before the failure is offered as stored
     $("link-counts").value = counts; $("link-ring").value = ring; $("link-counts").dispatchEvent(new Event("input"));  // as picked, not reset
+    $("link-use-time").checked = timed; $("link-time").value = column;
     $("link-msg").className = "msg err"; $("link-msg").textContent = err.message;
   }
 }

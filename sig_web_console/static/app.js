@@ -371,6 +371,12 @@ function newChat() {
   syncTabs(); showTab(S.tab);
 }
 
+function timeAsked(box, field) {
+  /* a date switch and its column field, the form's and the add-layer dialog's: off sends none, an empty field
+     ``auto`` (the column picked by its values, docs/02_discovery.md §2.10), a typed name that column */
+  return box.checked ? field.value.trim() || "auto" : "";
+}
+
 function init() {
   document.querySelectorAll(".key[data-key]").forEach((el) => {  // the legend's tooltips: the terms' meanings
     const keys = LEGEND_TERMS[el.dataset.key];
@@ -390,10 +396,8 @@ function init() {
   $("geo").addEventListener("input", () => { syncTable(); mirrorUser(); });
   $("geo-user").addEventListener("input", () => { $("geo").value = $("geo-user").value; syncTable(); });
   $("time").addEventListener("input", mirrorUser);
-  $("time-user").addEventListener("input", () => { $("time").value = $("time-user").value.trim() || "auto"; });  // empty: picked by its values
-  $("use-time").addEventListener("change", () => {  // unticked: no time column sent, the typed column kept for a tick back
-    $("time").value = $("use-time").checked ? $("time-user").value.trim() || "auto" : "";
-  });
+  const askTime = () => { $("time").value = timeAsked($("use-time"), $("time-user")); };  // unticked: the typed column kept for a tick back
+  $("time-user").addEventListener("input", askTime); $("use-time").addEventListener("change", askTime);
   window.addEventListener("pageshow", syncTable);  // a value the browser restored fires no input
   $("upload-form").addEventListener("submit", (e) => { e.preventDefault(); upload(); });
   $("roles").addEventListener("change", (e) => setRole(e.target.value));  // a set locked to a layer has no other card to change to
