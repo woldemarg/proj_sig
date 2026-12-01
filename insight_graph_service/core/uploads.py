@@ -59,19 +59,19 @@ _FIELD = re.compile(r"([A-Za-z][\w ()/.-]{0,40}):\s*(.*)$")  # "Key: value" (a k
 
 def parse_metadata_doc(text: str) -> dict[str, Any]:
     """A metadata document (docs/02_discovery.md §2.1) -> ``{"dataset": {field: value}, "columns": {column: {field: value}}}``.
-    Structured when a ``Columns:`` block gives a column a field of its own (``doc_blocks``); any other text — no
+    Structured when a ``Columns:`` block gives a column a field of its own (``_doc_blocks``); any other text — no
     ``Columns:`` line, or one followed by bare names only — is free text, the dataset's description, whole. A description
     is clipped at ``METADATA_DESCRIPTION_MAX`` characters here, where it enters: every reader takes it as stored."""
-    text = text.removeprefix(chr(0xFEFF))
-    dataset, columns = doc_blocks(text.splitlines())
+    lines = text.removeprefix(chr(0xFEFF)).splitlines()  # CRLF, a lone CR and Unicode line separators alike
+    dataset, columns = _doc_blocks(lines)
     if not any(columns.values()):
-        dataset, columns = {"description": text.strip()}, {}
+        dataset, columns = {"description": "\n".join(lines).strip()}, {}
     if len(about := dataset.get("description", "")) > METADATA_DESCRIPTION_MAX:
         dataset["description"] = about[: METADATA_DESCRIPTION_MAX - 1] + "…"
     return {"dataset": dataset, "columns": columns}
 
 
-def doc_blocks(lines: list[str]) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+def _doc_blocks(lines: list[str]) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """A structured document's (dataset fields, column blocks); none without a ``Columns:`` line. The lines before it
     describe the dataset as ``Key: value`` lines; after it come blocks, one per column: its name on an unindented line,
     its ``Key: value`` fields indented. A field sits at the indentation of its block's (or the header's) first field; any
@@ -171,10 +171,10 @@ def upload_doc(batches: Sequence[dict[str, Any]], upload_id: str, supersedes: st
     """The metadata document of an upload's READY readings (one PATCH writes them all), their columns together, for a
     reading that comes later; with none of its own, that of the upload ``supersedes`` names (an upload id or a dataset of
     it): a new version keeps its document. None without one."""
-    replaced = sorted(
-        {b["upload_id"] for b in batches if supersedes and supersedes in (b.get("upload_id"), b.get("dataset_id")) and b.get("upload_id")}
+    replaced = next(
+        (b["upload_id"] for b in batches if supersedes and b.get("upload_id") and supersedes in (b["upload_id"], b.get("dataset_id"))), None
     )
-    for wanted in (upload_id, *replaced):
+    for wanted in filter(None, (upload_id, replaced)):
         docs = [b["metadata_doc"] for b in batches if b.get("upload_id") == wanted and b.get("status") == "READY" and b.get("metadata_doc")]
         if docs:
             return {"dataset": docs[0]["dataset"], "columns": {c: f for d in docs for c, f in d["columns"].items()}}

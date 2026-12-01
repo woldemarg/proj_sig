@@ -58,6 +58,8 @@ def test_a_document_without_a_fielded_column_is_free_text_the_datasets_descripti
     prose = "Each row is one visit to a shop.\nColumns:\narea\nvisit_date\nBoth come from the till."
     assert parse_metadata_doc(prose) == {"dataset": {"description": prose}, "columns": {}}  # bare names after a stray marker
     assert parse_metadata_doc(chr(0xFEFF) + "  no marker here\r\n") == {"dataset": {"description": "no marker here"}, "columns": {}}
+    windows = parse_metadata_doc("Line one\r\nLine two\u2028Line three")["dataset"]["description"]  # one line end, whatever the file wrote
+    assert windows == "Line one\nLine two\nLine three"
     long = "A note about the table. " * 100
     clipped = parse_metadata_doc(long)["dataset"]["description"]
     assert clipped == long.strip()[: METADATA_DESCRIPTION_MAX - 1] + "…" and len(clipped) == METADATA_DESCRIPTION_MAX
