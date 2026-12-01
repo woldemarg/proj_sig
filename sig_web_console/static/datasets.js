@@ -87,8 +87,9 @@ function rowBody(b, neutral) {
   return "";
 }
 
-function dsRow(b, label, busy, { neutral = false, layer = null, tools = "" } = {}) {
-  /* one dataset of the tree: a click shows it alone; a layer's row hides or shows its layer (PATCH /api/uploads/{id}) */
+function dsRow(b, label, busy, { neutral = false, layer = null, tools = "", sub = "" } = {}) {
+  /* one dataset of the tree: a click shows it alone; a layer's row hides or shows its layer (PATCH /api/uploads/{id});
+     ``sub``: a line under the name, shown whole (the name is cut after two lines) */
   const ready = b.status === "READY", running = !TERMINAL.has(b.status), active = ready && $("dataset-filter").value === b.dataset_id;
   const off = !!layer && (b.status === "LAYER" ? !!b.hidden : (b.hidden_by || []).includes(layer));
   const m = b.metrics || {};
@@ -102,6 +103,7 @@ function dsRow(b, label, busy, { neutral = false, layer = null, tools = "" } = {
   const del = running ? "" : binOf([b.dataset_id || b.batch_id], b.cross ? label : datasetName(b), busy, b.cross ? "Прибрати шар із цього датасету" : "Прибрати з бази знань", b.cross ? layer : "");
   return `<div class="ds${ready ? " clickable" : ""}${active ? " active" : ""}${layer ? " layer" : ""}${off ? " off" : ""}" data-ds="${esc(ready ? b.dataset_id : "")}">` +
     `<div class="ds-head">${layer ? `<span class="ds-glyph">${ICON.layer}</span>` : ""}<span class="ds-label">${name}${level}${staleChip(b)}${off ? chip("", "приховано") : ""}${state}</span>${tools}${hide}${del}</div>` +
+    (sub ? `<div class="ds-sub">${esc(sub)}</div>` : "") +
     `${rowBody(b, neutral)}</div>`;
 }
 
@@ -163,7 +165,8 @@ function uploadGroup(cards, busy) {
   const ready = levels.filter((b) => b.status === "READY").length, neutral = (b) => ready > 0 && emptyLevel(b);
   const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable);  // finest first
   const layerTime = (r) => (r.context || []).find((c) => c.time)?.time;  // an event layer's date column
-  const layer = (r) => dsRow(r, [runLayers(r), `рівень ${r.level}`, r.disk_words, layerTime(r) && `час шару: ${layerTime(r)}`].filter(Boolean).join(" · "), busy, { neutral: verdict(r), layer: r.cross[0] });  // its level, disk and the layer's date
+  const ran = (r) => [`рівень ${r.level}`, r.disk_words, layerTime(r) && `час шару: ${layerTime(r)}`].filter(Boolean).join(" · ");  // its level, disk and the layer's date
+  const layer = (r) => dsRow(r, runLayers(r), busy, { neutral: verdict(r), layer: r.cross[0], sub: ran(r) });
   const owner = (r) => levels.find((b) => b.level === r.level && b.status === "READY") || levels.find((b) => b.level === r.level);  // two readings of one level: the first READY one shows its runs
   const under = (b) => {
     const kids = runs.filter((r) => owner(r) === b).map(layer).join("") +
