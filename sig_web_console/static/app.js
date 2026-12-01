@@ -390,11 +390,9 @@ function init() {
   $("geo").addEventListener("input", () => { syncTable(); mirrorUser(); });
   $("geo-user").addEventListener("input", () => { $("geo").value = $("geo-user").value; syncTable(); });
   $("time").addEventListener("input", mirrorUser);
-  $("time-user").addEventListener("input", () => { $("time").value = $("time-user").value; });
-  $("use-time").addEventListener("change", () => {  // unticked: no time column sent, the column kept for a tick back
-    if ($("use-time").checked && !$("time-user").value.trim()) $("time-user").value = "timestamp";  // the usual name, to confirm or change
-    $("time").value = $("use-time").checked ? $("time-user").value : "";
-    if ($("use-time").checked) $("time-user").select();  // typing replaces the proposed name
+  $("time-user").addEventListener("input", () => { $("time").value = $("time-user").value.trim() || "auto"; });  // empty: picked by its values
+  $("use-time").addEventListener("change", () => {  // unticked: no time column sent, the typed column kept for a tick back
+    $("time").value = $("use-time").checked ? $("time-user").value.trim() || "auto" : "";
   });
   window.addEventListener("pageshow", syncTable);  // a value the browser restored fires no input
   $("upload-form").addEventListener("submit", (e) => { e.preventDefault(); upload(); });

@@ -283,3 +283,10 @@ def test_n_eff_under_event_weights_reads_as_events_not_cells():
     weighted, plain = w.value_words(ins, True)["n_eff"], w.value_words(ins)["n_eff"]
     assert weighted.startswith("120: обсяг Кіша") and "комірок метрики" not in weighted and "схожістю" in weighted
     assert "непорожніх комірок метрики" in plain and "Кіша" in w.TERMS["n_eff"][1]
+
+
+def test_a_layer_with_dates_whose_span_was_not_compared_reads_as_a_context_layer_with_dates():
+    """A run's layer with event dates but no span compared to the base's: named a context layer with dates (no
+    "event layer" in the console), read as unchanging."""
+    (line,) = w.layer_time_words([{"name": "visits", "time_rule": "events"}])
+    assert "контекстний шар із датами подій" in line and "незмінний" in line
