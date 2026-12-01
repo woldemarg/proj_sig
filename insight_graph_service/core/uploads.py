@@ -45,6 +45,7 @@ from subgroup_miner.temporal import check_time, resolve_time_column
 EMPTY_LEVEL = frozenset({"invalid_schema", "no_numeric_targets", "no_candidates", "no_viable_insights"})  # a level with nothing to mine
 GLOSSARY_VALUE_MAX = 120  # characters of one declared glossary value
 METADATA_DOC_MAX_BYTES = 64 * 1024  # a metadata document as uploaded
+METADATA_DESCRIPTION_MAX = 1_200  # characters of a document's description, clipped where it enters: both chats read it so
 SOURCE_MAX_CHARS = 120  # characters of a declared source
 # context files of one upload, one forced band each (docs/02_discovery.md §2.9): a third multiplies the Bonferroni family,
 # fills the validation budget with context cohorts and, on a wide table, empties the 3-conjunctions (spec §14.6)
@@ -58,15 +59,27 @@ _FIELD = re.compile(r"([A-Za-z][\w ()/.-]{0,40}):\s*(.*)$")  # "Key: value" (a k
 
 def parse_metadata_doc(text: str) -> dict[str, Any]:
     """A metadata document (docs/02_discovery.md §2.1) -> ``{"dataset": {field: value}, "columns": {column: {field: value}}}``.
-    The lines before ``Columns:`` describe the dataset as ``Key: value`` lines; after it come blocks, one per column: its
-    name on an unindented line, its ``Key: value`` fields indented. A field sits at the indentation of its block's (or the
-    header's) first field; any other line, a deeper one or one without a key, continues the previous value. A key is its
-    label in snake case (``Title (uk)`` -> ``title_uk``); unknown keys are kept, a block without fields is just its name.
-    A BOM and CRLF are read; ``ValueError`` without ``Columns:`` or a column."""
-    lines = text.removeprefix(chr(0xFEFF)).splitlines()
+    Structured when a ``Columns:`` block gives a column a field of its own (``_doc_blocks``); any other text — no
+    ``Columns:`` line, or one followed by bare names only — is free text, the dataset's description, whole. A description
+    is clipped at ``METADATA_DESCRIPTION_MAX`` characters here, where it enters: every reader takes it as stored."""
+    lines = text.removeprefix(chr(0xFEFF)).splitlines()  # CRLF, a lone CR and Unicode line separators alike
+    dataset, columns = _doc_blocks(lines)
+    if not any(columns.values()):
+        dataset, columns = {"description": "\n".join(lines).strip()}, {}
+    if len(about := dataset.get("description", "")) > METADATA_DESCRIPTION_MAX:
+        dataset["description"] = about[: METADATA_DESCRIPTION_MAX - 1] + "…"
+    return {"dataset": dataset, "columns": columns}
+
+
+def _doc_blocks(lines: list[str]) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """A structured document's (dataset fields, column blocks); none without a ``Columns:`` line. The lines before it
+    describe the dataset as ``Key: value`` lines; after it come blocks, one per column: its name on an unindented line,
+    its ``Key: value`` fields indented. A field sits at the indentation of its block's (or the header's) first field; any
+    other line, a deeper one or one without a key, continues the previous value. A key is its label in snake case
+    (``Title (uk)`` -> ``title_uk``); unknown keys are kept, a block without fields is just its name. CRLF is read."""
     marker = next((i for i, ln in enumerate(lines) if ln.strip().lower() == "columns:"), None)
     if marker is None:
-        raise ValueError("no 'Columns:' line")
+        return {}, {}
     dataset: dict[str, str] = {}
     columns: dict[str, dict[str, str]] = {}
     fields: dict[str, str] | None = dataset
@@ -83,9 +96,7 @@ def parse_metadata_doc(text: str) -> dict[str, Any]:
             fields[key] = m[2].strip()
         elif fields is not None and key:
             fields[key] = f"{fields[key]} {line.strip()}".strip()
-    if not columns:
-        raise ValueError("no column after 'Columns:'")
-    return {"dataset": {k: v for k, v in dataset.items() if v}, "columns": {c: {k: v for k, v in f.items() if v} for c, f in columns.items()}}
+    return {k: v for k, v in dataset.items() if v}, {c: {k: v for k, v in f.items() if v} for c, f in columns.items()}
 
 
 def resolve_dataset_metadata(source: str | None, reliability: str | None, indicators: str | None = None) -> dict[str, Any]:
@@ -156,16 +167,23 @@ def apply_declared(record: dict[str, Any], changes: dict[str, Any], glossary: st
     return warnings
 
 
-def upload_doc(batches: Sequence[dict[str, Any]], upload_id: str) -> dict[str, Any] | None:
+def upload_doc(batches: Sequence[dict[str, Any]], upload_id: str, supersedes: str | None = None) -> dict[str, Any] | None:
     """The metadata document of an upload's READY readings (one PATCH writes them all), their columns together, for a
-    reading that comes later; None without one."""
-    docs = [b["metadata_doc"] for b in batches if b.get("upload_id") == upload_id and b.get("status") == "READY" and b.get("metadata_doc")]
-    return {"dataset": docs[0]["dataset"], "columns": {c: f for d in docs for c, f in d["columns"].items()}} if docs else None
+    reading that comes later; with none of its own, that of the upload ``supersedes`` names (an upload id or a dataset of
+    it): a new version keeps its document. None without one."""
+    replaced = next(
+        (b["upload_id"] for b in batches if supersedes and b.get("upload_id") and supersedes in (b["upload_id"], b.get("dataset_id"))), None
+    )
+    for wanted in filter(None, (upload_id, replaced)):
+        docs = [b["metadata_doc"] for b in batches if b.get("upload_id") == wanted and b.get("status") == "READY" and b.get("metadata_doc")]
+        if docs:
+            return {"dataset": docs[0]["dataset"], "columns": {c: f for d in docs for c, f in d["columns"].items()}}
+    return None
 
 
 def from_upload(record: dict[str, Any], batches: Sequence[dict[str, Any]]) -> bool:
     """Whether the record's metadata document is its upload's own (``upload_doc``): taken by a reading the upload gains."""
-    return bool(record.get("metadata_doc")) and record["metadata_doc"] == upload_doc(batches, record.get("upload_id") or "")
+    return bool(record.get("metadata_doc")) and record["metadata_doc"] == upload_doc(batches, record.get("upload_id") or "", record.get("supersedes"))
 
 
 def fit_declared(declared: dict[str, Any], columns: Collection[str], strict: bool = False, frame: Any = None) -> tuple[dict[str, Any], list[str]]:

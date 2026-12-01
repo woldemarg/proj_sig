@@ -6,6 +6,7 @@ each file is. Pure functions, no I/O."""
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import PurePath
 from typing import Any
@@ -322,7 +323,7 @@ def build_metadata_md(tables: list[dict[str, Any]], docs: dict[str, dict[str, An
         about = (doc.get("dataset") or {}).get("description")
         if not (doc.get("columns") or about):
             continue
-        parts += ["", f"## {t['file']} ({t['filename']})", *([about] if about else [])]
+        parts += ["", f"## {t['file']} ({t['filename']})", *([json.dumps(about, ensure_ascii=False)] if about else [])]  # one quoted line
         for col, f in (doc.get("columns") or {}).items():
             meaning = f.get("assistant_context") or f.get("description") or ""
             title = f" ({f['title_uk']})" if f.get("title_uk") and f["title_uk"] != col else ""

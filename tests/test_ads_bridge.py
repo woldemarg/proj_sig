@@ -274,7 +274,7 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         assert seen["files"]["zone_cells.csv"].splitlines() == ["zone_id,h3_r8", "Z1,881f", "Z1,882f"]
         assert seen["files"]["metadata.md"].splitlines()[2:] == [
             f"## {files[0]} (events.csv)",
-            "planted events",
+            '"planted events"',
             "- seen_at (коли): the event's time",
             "- kind",
         ]
@@ -531,8 +531,10 @@ def test_a_failed_stage_is_recorded_on_the_job_with_its_code():
         with serve(upstream(seen)) as url, TestClient(create_app(settings(url))) as client:
             job = finished(client, client.post("/api/ads/jobs", json=ask).json()["job_id"])
             assert (job["failed_stage"], job["error"]["code"]) == ("search", "sig_failed") and "sessions" not in seen  # no ADS session opened
-    about = build_metadata_md(name_tables(TABLES[:1]), {"ds-a": {"dataset": {"description": "planted events"}, "columns": {}}})
-    assert about.splitlines()[2:] == ["## events_dsa_r8.csv (events.csv)", "planted events"]  # a description alone still goes
+    note = "planted events\n# not a heading\n```not code```"
+    about = build_metadata_md(name_tables(TABLES[:1]), {"ds-a": {"dataset": {"description": note}, "columns": {}}})
+    # a description alone still goes, one JSON string: its lines and fences cannot open a heading or a code block
+    assert about.splitlines()[2:] == ["## events_dsa_r8.csv (events.csv)", json.dumps(note, ensure_ascii=False)]
     with serve(upstream({}, final="no sections")) as url, TestClient(create_app(settings(url))) as client:
         job = finished(client, client.post("/api/ads/jobs", json=ask).json()["job_id"])
         assert job["stage"] == "done" and job["joint_report"] == "" and job["ads_report"]  # the ADS report stands alone
