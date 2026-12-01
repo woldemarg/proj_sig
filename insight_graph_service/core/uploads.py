@@ -467,7 +467,7 @@ def resolve_time(
             lat, lon, _ = locate_points(rows, locator)
             series.append(np.isfinite(lat) & np.isfinite(lon))
         except SpatialError:
-            pass
+            pass  # no point found: the geo levels refuse the upload at VALIDATING, where the reason is said
     taken = {*(parse_columns(categories) if categories else []), *parse_bins(bins)}
     selection = resolve_time_column(rows, tz, series, grid, bounds, taken)
     return selection["chosen"], selection
