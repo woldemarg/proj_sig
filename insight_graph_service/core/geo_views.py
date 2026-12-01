@@ -217,7 +217,7 @@ def _export_reading(
             "layer": layer,
             "filename": f"{layer}{path.suffix}",
             "upload_id": None,
-            "ring": record.get("context_ring", 1),
+            "ring": record["context_ring"],
         }
         span = {"window": list(window[2:])} if window else {}
         return table | {"time": window and window[0], "where": where} | span, (path, locator, where, window), resolution
@@ -434,7 +434,7 @@ def layer_points(record: dict[str, Any], cells: np.ndarray) -> list[dict[str, An
     out = []
     for name, path, locator, window, where in context_files(record):
         source = read_context(name, Path(path), locator, window, where)[0]
-        near = points_near(source, cells, record.get("context_ring", 1) + 1)
+        near = points_near(source, cells, record["context_ring"] + 1)
         drawn = near[:: max(1, int(np.ceil(len(near) / LAYER_POINTS_MAX)))]
         out.append(
             {"name": name, "n_points": int(len(near)), "points": [[round(float(source.lon[i]), 6), round(float(source.lat[i]), 6)] for i in drawn]}

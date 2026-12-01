@@ -236,7 +236,7 @@ def create_app(engine: Engine) -> FastAPI:
             | state.get(b["batch_id"], {})
             | timed(b)
             | named(b)
-            | ({"disk_words": wording.disk_words(b.get("context_ring", 1))} if b.get("cross") else {})
+            | ({"disk_words": wording.disk_words(b["context_ring"])} if b.get("cross") else {})
             for b in reversed(listed)
             if upload_id in (None, b.get("upload_id"))
         ]
