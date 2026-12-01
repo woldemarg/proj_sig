@@ -365,8 +365,8 @@ def test_the_time_column_is_read_apart_and_its_grid_names_another_analysis(tmp_p
 
 def dated(rows: int = 600) -> pd.DataFrame:
     """``table`` with date columns of every kind ``time=auto`` meets, in this order: two full ones a day apart, day-first
-    text, one read on 70 % of the rows and one on 30 %, a time of day without a date; and columns that only look like
-    time — names (``weekday``, ``month``, ``hour_band``, ``time_of_day``) and epoch numbers."""
+    text, one read on 70 % of the rows and one on 30 %, one date for every row (no series); and columns that only look
+    like time — names (``weekday``, ``month``, ``hour_band``), a time of day without a date and epoch numbers."""
     frame, times = table(rows=rows)
     rng = np.random.default_rng(5)
     frame["visit_date"] = times.dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -374,6 +374,7 @@ def dated(rows: int = 600) -> pd.DataFrame:
     frame["day_first"] = times.dt.strftime("%d/%m/%Y")
     frame["noted"] = frame["updated_at"].where(rng.random(rows) < 0.7)
     frame["closed_on"] = frame["updated_at"].where(rng.random(rows) < 0.3)
+    frame["loaded_on"] = "2031-01-15"  # one day for every row: a date, no series
     frame["clock"] = times.dt.strftime("%H:%M:%S")
     frame["weekday"] = times.dt.day_name()
     frame["month"] = times.dt.month
@@ -390,13 +391,13 @@ def test_time_auto_picks_a_column_by_its_values_and_says_why(engine):
     column, selection = uploads.resolve_time(frame, "auto", "auto", None, engine.settings)
     assert column == selection["chosen"] == "visit_date"
     assert selection["fits"] == ["visit_date", "updated_at", "day_first", "noted"]  # most read first, the earlier on a tie
-    assert set(selection["read"]) == {"visit_date", "updated_at", "day_first", "noted", "closed_on", "clock"} and selection["read"]["noted"] < 1
-    assert set(selection["refused"]) == {"closed_on", "clock"}  # under half the rows; one day of 1900, no series
-    assert "TIME_MIN_READ" in selection["refused"]["closed_on"] and "TEMPORAL_MIN_BINS" in selection["refused"]["clock"]
+    assert set(selection["read"]) == {"visit_date", "updated_at", "day_first", "noted", "closed_on", "loaded_on"} and selection["read"]["noted"] < 1
+    assert set(selection["refused"]) == {"closed_on", "loaded_on"}  # under half the rows read; one day, no series
+    assert "TIME_MIN_READ" in selection["refused"]["closed_on"] and "TEMPORAL_MIN_BINS" in selection["refused"]["loaded_on"]
     named, none = uploads.resolve_time(frame, "updated_at", "auto", None, engine.settings), resolve_time_column(frame[["g", "weekday", "month"]])
     assert named == ("updated_at", None) and none == {"chosen": None, "fits": [], "read": {}, "refused": {}}
     with pytest.raises(IngestionError, match="TEMPORAL_MIN_BINS"):  # a named column that carries no series is refused, as before
-        uploads.resolve_time(frame, "clock", "auto", None, engine.settings)
+        uploads.resolve_time(frame, "loaded_on", "auto", None, engine.settings)
 
 
 def test_an_upload_with_time_auto_is_the_upload_of_the_column_it_picks(engine, tmp_path, points_csv):
@@ -411,7 +412,7 @@ def test_an_upload_with_time_auto_is_the_upload_of_the_column_it_picks(engine, t
     assert picked["time_selection"]["chosen"] == "visit_date" and "time_selection" not in named
     assert named["status"] == "SKIPPED" and named["dataset_id"] == picked["dataset_id"]
     plain = tmp_path / "plain.csv"
-    dated()[["g", "m", "flat", "weekday", "month", "hour_band", "stamp"]].to_csv(plain, index=False)
+    dated()[["g", "m", "flat", "clock", "weekday", "month", "hour_band", "stamp"]].to_csv(plain, index=False)
     (untimed,) = upload_levels(engine, plain, time="auto", grid="week", tz="Europe/Kyiv")
     assert untimed["status"] == "READY" and not {"time", "grid", "tz", "temporal"} & set(untimed)
     assert untimed["time_selection"] == {"chosen": None, "fits": [], "read": {}, "refused": {}}
