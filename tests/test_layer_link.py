@@ -433,14 +433,14 @@ def test_the_layers_null_draws_from_its_points_not_its_name(tmp_path):
     assert drawn[0] == drawn[1] and 0.05 < drawn[0] < 1  # a mid-range p: the draws decide it, and they are the same
 
 
-def test_event_weights_are_on_and_the_link_reads_the_cell_alone_by_default():
-    """Two defaults the cross-layer experiments measured (review 2026-11-04, X-1 and X-2): a share is confirmed per
-    event unless switched off, and a layer is counted in the cell itself unless a wider disk is asked — at the old
-    default disk the layer's within-parent null kept 88 % of the cells near a point near it and refused every
-    same-cell effect. The console offers the cell alone first."""
-    assert MinerConfig().weight_by_events and parse_ring(None) == parse_ring("") == 0
+def test_event_weights_are_on_and_the_link_reads_the_cell_and_its_neighbours_by_default():
+    """Two defaults: a share is confirmed per event unless switched off (review 2026-11-04, X-2), and a layer is counted
+    over the cell and its six neighbours unless the cell alone is asked (the owner's decision of 2026-12-01: the link
+    a person adds without a choice reads the neighbourhood; the cell alone, where the null is stronger for an effect
+    of the layer's own cell, is one choice away). The console's dialog starts on it."""
+    assert MinerConfig().weight_by_events and parse_ring(None) == parse_ring("") == 1
     page = (ROOT / "sig_web_console" / "static" / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'id="link-ring"><option value="0">', page)
+    assert re.search(r'id="link-ring"><option value="0">[^<]*</option><option value="1" selected>', page)
 
 
 def test_an_asked_counter_is_mined_even_where_its_share_ranks_with_it(tmp_path):

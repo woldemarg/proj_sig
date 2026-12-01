@@ -300,8 +300,8 @@ def parse_tz(tz: str | None) -> str | None:
 
 
 def parse_ring(ring: int | str | None) -> int:
-    """A context layer's disk (``RINGS``): the cell alone (0, ``DEFAULT_RING``: None or empty), with its six
-    neighbours (1), two rings (2). Another value is ``invalid_options``."""
+    """A context layer's disk (``RINGS``): the cell alone (0), with its six neighbours (1, ``DEFAULT_RING``: None or
+    empty), two rings (2). Another value is ``invalid_options``."""
     text = str(DEFAULT_RING if ring is None else ring).strip() or str(DEFAULT_RING)
     if text not in map(str, RINGS):
         raise IngestionError(

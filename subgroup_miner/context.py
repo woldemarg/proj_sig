@@ -15,11 +15,13 @@ import numpy as np
 
 NONE_NEARBY = "none nearby"  # a cell whose disk holds no point of the layer; two words, as NO_CLUSTER (question._values)
 BANDS = 4  # quarters of the positive disk sums: the labels of apply_bins
-RINGS = (0, 1, 2)  # a layer's disk, the upload's option: the cell alone (the default), with its six neighbours, two rings
-# The cell alone by default: dealt within its parent (one level coarser, seven cells), a layer counted over the cell and its six
-# neighbours stays near most of the cells it was near (88 % of the cells near a bar in the 2026-11-04 experiments, 51 % for
-# the cell alone), so the null reproduces, and refuses, any effect of the layer's own cell. A wider disk is asked for.
-DEFAULT_RING = 0
+RINGS = (0, 1, 2)  # a layer's disk, the upload's option: the cell alone, with its six neighbours (the default), two rings
+# The cell and its six neighbours by default (the owner's decision of 2026-12-01): a link added without a choice reads
+# the neighbourhood. Its cost: dealt within its parent (one level coarser, seven cells), a layer counted over the disk
+# stays near most of the cells it was near (88 % in the 2026-11-04 experiments, 51 % for the cell alone), so the null
+# reproduces, and refuses, an effect of the layer's own cell; the cell alone (0) is asked for it. A stored reading's id
+# names its disk, not this default (ingestion.dataset_fingerprint).
+DEFAULT_RING = 1
 
 
 @dataclass
