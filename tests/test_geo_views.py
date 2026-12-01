@@ -3,6 +3,8 @@ the window and what it lists, and every insight in words."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import h3
 import numpy as np
 import pytest
@@ -322,7 +324,8 @@ def test_a_zones_fit_needs_more_than_chance_and_reads_one_place_on_every_level()
 
 def test_the_places_of_findings_in_drawn_zones_are_a_questions(engine, points_csv):
     """``POST /api/geo/places`` places each asked finding in each drawn zone as a question with that zone does, an id it
-    does not weigh left out; two zones of one id are refused, and so is a workspace the engine cannot use."""
+    does not weigh left out; two zones of one id, a zone of no area and one over ``MAX_ZONE_CELLS`` cells are refused, and so is
+    a workspace the engine cannot use."""
     from dataclasses import asdict
 
     upload_levels(engine, points_csv, geo="auto@8,7", table=True)
@@ -338,6 +341,55 @@ def test_the_places_of_findings_in_drawn_zones_are_a_questions(engine, points_cs
         assert twice.status_code == 400 and twice.json()["code"] == "invalid_options"
         boxed = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": {"bbox": [0, 0, 1, 1]}}], "pattern_ids": ids})
         assert boxed.status_code == 400 and "Polygon" in boxed.json()["detail"]  # a drawn zone, as the exports read it
+        line = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [2, 2], [0, 0]]]}
+        bad = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": line}], "pattern_ids": ids})
+        assert bad.status_code == 400 and bad.json()["code"] == "invalid_options" and "no area" in bad.json()["detail"]
+        # 40 million cells at the finest level, 8: read in the cells of the finest level it fits in, here 5
+        world = {"type": "Polygon", "coordinates": [[[-180, -60], [0, -60], [0, 60], [-180, 60], [-180, -60]]]}
+        wide = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": world}], "pattern_ids": ids})
+        assert wide.status_code == 200 and {p["fit"] for p in wide.json()["Z1"].values()} == {"map-wide"}
         engine.problem = "workspace was built with another representation"
         refused = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": hot}], "pattern_ids": ids})
         assert refused.status_code == 409 and refused.json()["code"] == "workspace_degraded"
+
+
+def test_a_zone_is_bounded_before_it_is_filled():
+    """A box wider than 180° is its two halves, never the band across the antimeridian; a polygon of no area and a shape
+    over ``MAX_ZONE_CELLS`` cells at the level read are refused before any cell is filled, a ring crossing itself, holes
+    outside or twice and a collection of shapes under it each too."""
+    from subgroup_miner.spatial import SpatialError
+    from subgroup_miner.spatial_plane import MAX_ZONE_CELLS, geometry_to_cells
+
+    def box(w: float, s: float, e: float, n: float) -> list[list[float]]:
+        return [[w, s], [e, s], [e, n], [w, n], [w, s]]
+
+    def collection(n: int) -> dict[str, Any]:
+        return {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"bbox": [i, 0, i + 1, 1]}} for i in range(n)]}
+
+    assert len(geometry_to_cells({"bbox": [-180, -90, 180, 90]}, 2)) == h3.get_num_cells(2)  # the whole map
+    wide = geometry_to_cells({"bbox": [-170, -60, 170, 60]}, 2)
+    assert h3.latlng_to_cell(0, 0, 2) in wide and h3.latlng_to_cell(0, 180, 2) not in wide
+    lat, lon = HOT
+    radius = 2 * h3.average_hexagon_edge_length(7, "m") * MAX_ZONE_CELLS**0.5
+    for bad, detail in (
+        ({"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [2, 2], [0, 0]]]}, "no area"),  # one line, not along a parallel
+        ({"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [0, 0], [0, 0]]]}, "no area"),
+        ({"type": "Polygon", "coordinates": [[]]}, "unreadable"),
+        ({"bbox": [-180, -90, 180, 90]}, "over"),  # the whole map at resolution 7: 98 million cells
+        ({"center": [lon, lat], "radius_m": radius}, "over"),
+    ):
+        with pytest.raises(SpatialError, match=detail):
+            geometry_to_cells(bad, 7)
+    for rings in (
+        [box(0, 0, 12, 12), box(20, 0, 31, 12)],
+        [box(0, 0, 12, 12), *[box(1, 1, 7, 11)] * 2],
+        [[[0, 0], [12, 12], [12, 0], [0, 11], [0, 0]]],
+    ):
+        with pytest.raises(SpatialError, match="over"):  # 1.4–2.8 million cells at resolution 8, their area under a million
+            geometry_to_cells({"type": "Polygon", "coordinates": rings}, 8)
+    crossed = {"type": "Polygon", "coordinates": [[[-90, 0], [0, 60], [0, 0], [-90, 59], [-90, 0]]]}
+    with pytest.raises(SpatialError, match="over"):  # ~100 million cells at resolution 10: refused at the coarse levels, not counted 3 up
+        geometry_to_cells(crossed, 10)
+    assert len(geometry_to_cells(collection(2), 8)) < MAX_ZONE_CELLS
+    with pytest.raises(SpatialError, match="over"):  # each box of 1° under the cap, the collection over it
+        geometry_to_cells(collection(80), 8)

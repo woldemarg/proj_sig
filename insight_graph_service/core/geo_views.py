@@ -32,6 +32,7 @@ from subgroup_miner.context import points_near
 from subgroup_miner.ingestion import IngestionError, read_context, table_rows, zone_counts
 from subgroup_miner.spatial import SpatialError, compactness
 from subgroup_miner.spatial_plane import (
+    ZoneTooLarge,
     cell_boundary,
     cell_centres,
     cell_column_names,
@@ -117,7 +118,8 @@ def place_scores(
 ) -> dict[str, ZonePlace] | None:
     """How every geo pattern lies in a map zone (``zone_measures``, docs/07_question_answering.md §7.2), over the geo
     datasets of at most ``resolution`` (None: all), and every placed base pattern's by the cells holding its events on the geo level
-    that places it, of at most ``resolution`` too; ``geometry`` becomes the cells of the finest of them. None: no zone."""
+    that places it, of at most ``resolution`` too; ``geometry`` becomes the cells of the finest of them, or of the finest
+    level it fits in ``MAX_ZONE_CELLS``. None: no zone."""
     if cells is None and geometry is None:
         return None
     levels = sorted(
@@ -132,17 +134,27 @@ def place_scores(
     tables = sorted(t for t in placed if res_of[t[1]] is not None and (resolution is None or res_of[t[1]] <= resolution))
     try:
         finest = max([r for _, r in levels] + [res_of[by] for _, by in tables], default=0)
-        zone = parse_zone(cells) if cells is not None else geometry_to_cells(geometry or {}, finest)
+        zone = parse_zone(cells) if cells is not None else _zone_cells(geometry or {}, finest)
     except SpatialError as exc:
         raise PipelineError("invalid_options", str(exc)) from exc
     if not levels and not tables:
         return {}
     try:
-        scores = _zone_scores_cached(ws, zone, tuple(levels), tuple(tables))
+        read = _zone_scores_cached if len(zone) <= ZONE_CACHED_MAX_CELLS else _zone_scores  # the cache keeps its zones
+        scores = read(ws, zone, tuple(levels), tuple(tables))
     except FileNotFoundError:  # a dataset deleted while this was read: this answer only, never cached
         scores = _zone_scores(ws, zone, tuple(levels), tuple(tables), strict=False)
     kept = set().union(*(placed[t] for t in tables))
     return {pid: v for pid, v in scores.items() if pid in kept or graph.facts(pid).resolution is not None}
+
+
+def _zone_cells(geometry: dict[str, Any], finest: int) -> frozenset[str]:
+    """``geometry`` as the cells of ``finest``, or of the finest coarser level it fits in ``MAX_ZONE_CELLS``: a zone cell
+    coarser than a dataset counts every dataset cell whose centre it holds (``cells_inside``)."""
+    for res in range(finest, 0, -1):
+        with suppress(ZoneTooLarge):
+            return geometry_to_cells(geometry, res)
+    return geometry_to_cells(geometry, 0)  # 122 cells at most
 
 
 def _placed_by(graph: DualGraph) -> dict[tuple[str, str], set[str]]:
@@ -175,6 +187,7 @@ def _zone_scores(
 # cached on its arguments: a dataset id fixes its files (a READY id is never mined again, its duplicate is SKIPPED; one
 # uploaded again after its deletion is mined to the same files), and a commit that changes the datasets changes them
 _zone_scores_cached = functools.lru_cache(maxsize=64)(_zone_scores)
+ZONE_CACHED_MAX_CELLS = 50_000  # a larger zone is read anew each time, not kept as a cache key
 
 
 def _export_reading(
