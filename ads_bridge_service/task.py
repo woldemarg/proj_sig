@@ -26,7 +26,7 @@ SIG_TERMS = (
     "(read 'timestamp late share') = share of the cell's events in the second half of the data's period, not a time of day; "
     "<time>_active_days = number of different days with events in the cell; neighbours_<counter>_band q1…q4 = quartile of the counter summed over the six "
     "neighbours; lisa_points = local Moran class of event counts (hot spot, cold spot, high outlier, low outlier, no cluster); "
-    "context_<layer>_band = none nearby, or the quantile of context points in the cell; shift = the subgroup's median against the map's median "
+    "context_<layer>_band = none nearby, or the quantile of context points the layer's table line counts per cell; shift = the subgroup's median against the map's median "
     "in robust sd"
 )
 
@@ -103,7 +103,7 @@ SIG_GLOSSARY = """## Словник термінів графа інсайтів
   - `high outlier`: жвава комірка серед тихих сусідів.
   - `low outlier`: тиха комірка серед жвавих сусідів.
   - `no cluster`: комірка не входить ні в жваве, ні в тихе скупчення. Це звичайне місце без вираженого скупчення, а не відсутність подій.
-- `context_<шар>_band`: скільки точок контекстного шару в самій комірці. `none nearby` означає жодної, `q1…q4` чверті серед комірок, де вони є.
+- `context_<шар>_band`: скільки точок контекстного шару припадає на комірку так, як рахує рядок таблиці цього шару. `none nearby` означає жодної, `q1…q4` чверті серед комірок, де вони є.
 - `<колонка часу>_late_share` (у тексті `timestamp late share`): частка подій комірки в другій половині періоду даних. Це не час доби і не ніч.
 - `<колонка часу>_active_days`: скільки різних днів у комірці були події. `<колонка>_median`: медіана колонки серед подій комірки.
 - Як інсайт лежить у зоні (рядок після його id). Код класу в звіті заміни українською назвою: `inside` → «у виділеній зоні» (майже всі його події в зоні); `concentrated` → «густіше у виділеній зоні» (щонайменше в 1,5 раза частіше, ніж за часткою зони на мапі, і не випадково); `map-wide` → «як по всій мапі» (у зоні так само часто, як скрізь: не особливість зони); `few` → «замало подій у зоні» (замало, щоб судити); `elsewhere` → «переважно в інших місцях»; `outside` → «поза виділеною зоною». Числа: частка подій інсайту в зоні, частка подій зони, що припадає на інсайт, і частота в зоні проти мапи, яку пиши множником: «×0,8 від мапи» (×1 означає як на всій мапі), а не «у 0,8 раза менше».
@@ -203,7 +203,9 @@ def insight_blocks(findings: list[dict[str, Any]], base: dict[str, Any]) -> list
         lines += [f"  established: {s}" for s in it["shift"]]
         lines += [f"  {k}: {it[k]}" for k in ("validation", "trust") if it.get(k)]
         if it.get("layer"):
-            lines.append(f"  layers: links the base layer's events to the context layer's points in the cell ({it['layer']})")
+            lines.append(
+                f"  layers: links the base layer's events to the context layer's points counted per cell ({it['layer']}; its table line says over which cells)"
+            )
         if it["filename"] != base["filename"]:
             lines.append(f"  file: {it['filename'] or '?'} (another dataset of the graph: context only, not a fact about the base layer)")
         elif it["dataset_id"] != base["dataset_id"]:
@@ -226,7 +228,9 @@ def zones_summary(findings: list[dict[str, Any]]) -> str:
 
 def _table_line(t: dict[str, Any]) -> str:
     part = f", only its rows where {t['where']}" if t.get("where") else ""  # a filtered reading of the file
-    disk = {0: "per cell", 1: "per cell with its six neighbours"}.get(t.get("ring", 0), f"per cell with its {t.get('ring')} rings of neighbours")
+    if not t.get("layer"):
+        return f"{t['file']} ({t['filename']}{part})"
+    disk = {0: "per cell", 1: "per cell with its six neighbours"}.get(t["ring"], f"per cell with its {t['ring']} rings of neighbours")
     span = f", only its points within {t['window'][0]}..{t['window'][1]}" if t.get("window") else ""  # an aligned run's window
     grid = (  # the run counted the layer on its own cells; the export gives every table the base table's (one join column)
         f"; SIG counted them on the run's H3 resolution {t['resolution']} grid; their h3 columns here are the main table's resolution "
@@ -234,8 +238,7 @@ def _table_line(t: dict[str, Any]) -> str:
         if t["resolution"] != t["cells_at"]
         else ""
     )
-    layer = f"; the points SIG's condition context_{t['layer']}_band counts {disk}{span}{grid}" if t.get("layer") else ""
-    return f"{t['file']} ({t['filename']}{part}{layer})"
+    return f"{t['file']} ({t['filename']}{part}; the points SIG's condition context_{t['layer']}_band counts {disk}{span}{grid})"
 
 
 def build_query_parts(

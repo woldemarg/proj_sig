@@ -25,7 +25,7 @@ from insight_graph_service.core.engine import PipelineError
 from insight_graph_service.core.geo_views import geo_profile
 from insight_graph_service.server.app import create_app
 from subgroup_miner.config import MinerConfig
-from subgroup_miner.context import NONE_NEARBY, ContextSource, context_layer
+from subgroup_miner.context import DEFAULT_RING, NONE_NEARBY, ContextSource, context_layer
 from subgroup_miner.discovery import _event_weights, _median_z, _per_event, _weighted_median, _weighted_stats, recompute_statistics, run_discovery
 from subgroup_miner.ingestion import check_counts, load_dataset, parse_ring
 
@@ -438,9 +438,9 @@ def test_event_weights_are_on_and_the_link_reads_the_cell_and_its_neighbours_by_
     over the cell and its six neighbours unless the cell alone is asked (the owner's decision of 2026-12-01: the link
     a person adds without a choice reads the neighbourhood; the cell alone, where the null is stronger for an effect
     of the layer's own cell, is one choice away). The console's dialog starts on it."""
-    assert MinerConfig().weight_by_events and parse_ring(None) == parse_ring("") == 1
+    assert MinerConfig().weight_by_events and parse_ring(None) == parse_ring("") == DEFAULT_RING == 1
     page = (ROOT / "sig_web_console" / "static" / "index.html").read_text(encoding="utf-8")
-    assert re.search(r'id="link-ring"><option value="0">[^<]*</option><option value="1" selected>', page)
+    assert re.search(rf'id="link-ring">(<option value="\d">[^<]*</option>){{{DEFAULT_RING}}}<option value="{DEFAULT_RING}" selected>', page)
 
 
 def test_an_asked_counter_is_mined_even_where_its_share_ranks_with_it(tmp_path):

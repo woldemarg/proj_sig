@@ -115,7 +115,7 @@ def dataset_fingerprint(
     options -> same id. ``time``: ``<column>:<grid>`` (``auto`` as asked: its unit is fitted after admission) — the same
     file with its time apart is another analysis. ``context``: ``<layer>:<sha12>:<locator>`` per context layer, in any
     order — the same points with another layer beside them are another analysis too; ``context_ring`` their disk, mixed in
-    only when it is not 1 (the disk of every upload before the option, which keeps its id; the default is now 0); ``where`` a reading's row filter,
+    only when it is not 1 — a literal, not ``DEFAULT_RING``: a stored reading keeps its id when the default moves; ``where`` a reading's row filter,
     and ``counts`` the values counted per cell, each mixed in only when given (a whole file keeps its id); ``weights`` the
     event-weighted median of the shares (``WEIGHT_BY_EVENTS``), mixed in only when on; ``baseline`` the zone baseline,
     mixed in only when it is not the map."""

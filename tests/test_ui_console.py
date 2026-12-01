@@ -216,7 +216,6 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         page.click("#link-title")  # a click elsewhere closes the list
         assert not page.evaluate("$('link-dd').open")
         page.fill("#link-counts", "kind=a")
-        page.select_option("#link-ring", "1")  # the planted dependence fills a school's disk: the default, chosen as a user would
         assert page.is_disabled("#link-go")  # nothing picked yet
         assert not page.is_visible(".link-opt[data-sample='schools']")  # the ready layers start folded
         page.click("#link-pick summary")
@@ -253,13 +252,11 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         page.click(".ds-link")
         page.click("#link-pick summary")
         assert "уже додано" in page.inner_text(f".link-opt[data-layer='{layer}']")
-        page.select_option("#link-ring", "1")  # the same disk as the run
         page.click(f".link-opt[data-layer='{layer}']")  # the same layer again: the run exists
         page.click("#link-go")
         page.wait_for_function("document.getElementById('upload-msg').textContent.includes('уже є')", timeout=20000)
         page.click(".ds-link")
         page.fill("#link-counts", "")  # no types: the composition alone
-        page.select_option("#link-ring", "1")
         page.click("#link-pick summary")
         page.click(".link-opt[data-sample='patrols']")
         page.click("#link-go")
@@ -487,9 +484,9 @@ def test_the_rail_tree_shows_a_levels_runs_once_and_deletes_with_care(cfg):
         page.evaluate(f"({delete})([__twin[1], __twin[2], __twin[3]])")
         assert page.inner_text("#upload-msg").startswith("Видалено не все: busy")
         page.evaluate(
-            "() => { window.__fail = false; S.batches = __twin; openLink('B-dA'); $('link-counts').value = 'kind=a'; $('link-ring').value = '1'; }"
+            "() => { window.__fail = false; S.batches = __twin; openLink('B-dA'); $('link-counts').value = 'kind=a'; $('link-ring').value = '2'; }"
         )
         page.evaluate("runLink({ layer: 'L' })")
         page.wait_for_function("$('link-msg').textContent === 'refused'", timeout=10000)
-        assert page.evaluate("[$('link-counts').value, $('link-ring').value]") == ["kind=a", "1"]  # as picked
+        assert page.evaluate("[$('link-counts').value, $('link-ring').value]") == ["kind=a", "2"]  # as picked, not reset to the default
     assert not errors, errors
