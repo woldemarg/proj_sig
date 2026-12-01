@@ -387,6 +387,9 @@ def test_a_zone_is_bounded_before_it_is_filled():
     ):
         with pytest.raises(SpatialError, match="over"):  # 1.4–2.8 million cells at resolution 8, their area under a million
             geometry_to_cells({"type": "Polygon", "coordinates": rings}, 8)
+    crossed = {"type": "Polygon", "coordinates": [[[-90, 0], [0, 60], [0, 0], [-90, 59], [-90, 0]]]}
+    with pytest.raises(SpatialError, match="over"):  # ~100 million cells at resolution 10: refused at the coarse levels, not counted 3 up
+        geometry_to_cells(crossed, 10)
     assert len(geometry_to_cells(collection(2), 8)) < MAX_ZONE_CELLS
     with pytest.raises(SpatialError, match="over"):  # each box of 1° under the cap, the collection over it
         geometry_to_cells(collection(80), 8)

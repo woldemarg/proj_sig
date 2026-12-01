@@ -351,6 +351,19 @@ def _ring_area(ring: list[list[float]]) -> float:
     return total
 
 
+def _over_cap(shape: h3.H3Shape, resolution: int) -> bool:
+    """Whether H3 fills ``shape`` with over ``MAX_ZONE_CELLS`` cells at ``resolution``, read from the coarsest level down
+    so the work stays bounded: the cells touching it bound the fill from above, those inside it from below (a cell holds
+    at least 0.8 of 7^k cell centres k levels finer, pentagons included; half is taken); still undecided 3 levels up, it is over."""
+    for coarse in range(max(resolution - 3, 0) + 1):
+        per_cell = 7 ** (resolution - coarse)
+        if len(h3.h3shape_to_cells_experimental(shape, coarse, contain="overlap")) * per_cell <= MAX_ZONE_CELLS:
+            return False
+        if len(h3.h3shape_to_cells_experimental(shape, coarse, contain="full")) * per_cell // 2 > MAX_ZONE_CELLS:
+            return True
+    return True
+
+
 def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[str]:
     """The cells at ``resolution`` whose centres lie in ``geometry``: a GeoJSON Polygon, MultiPolygon, Feature or
     FeatureCollection (its own ``bbox`` member is metadata), ``{"center": [lon, lat], "radius_m": r}`` or
@@ -396,13 +409,7 @@ def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[st
         area = sum(abs(_ring_area(poly[0])) - sum(abs(_ring_area(r)) for r in poly[1:]) for poly in geometry["coordinates"])
         if area < 1e-14:  # under half a square metre: vertices on one point or one line
             raise SpatialError("the polygon has no area")
-        shape, coarse = h3.geo_to_h3shape(geometry), max(resolution - 3, 0)
-        # the area refuses a plain shape at once; the cells touching it 3 levels up bound a crossed ring or stray holes too
-        # ponytail: a crossed ring under the area costs H3 its fill / 343 cells here; test ring simplicity if that shows
-        if (
-            area / (4 * math.pi) * h3.get_num_cells(resolution) > MAX_ZONE_CELLS
-            or len(h3.h3shape_to_cells_experimental(shape, coarse, contain="overlap")) * 7 ** (resolution - coarse) > MAX_ZONE_CELLS
-        ):
+        if _over_cap(shape := h3.geo_to_h3shape(geometry), resolution):  # H3's own fill: a crossed ring and stray holes too
             raise ZoneTooLarge(f"the zone holds over {MAX_ZONE_CELLS:,} cells at resolution {resolution}")
         cells = set(h3.h3shape_to_cells(shape, resolution))
         if not cells:
