@@ -43,6 +43,7 @@ def test_time_auto_picks_a_column_by_its_values_and_says_why(engine):
     tie. A column the upload names for another role is none; a layer, with no series, picks by the first rules alone."""
     frame, settings = dated(), engine.settings
     column, selection = uploads.resolve_time(frame, "auto", "auto", None, settings)
+    assert selection is not None
     assert column == selection["chosen"] == "visit_date"
     assert selection["fits"] == ["visit_date", "updated_at", "day_first", "noted"]  # most read first, the earlier on a tie
     assert set(selection["read"]) == {"visit_date", "updated_at", "day_first", "noted", "closed_on", "two_days", "loaded_on"}
@@ -50,6 +51,7 @@ def test_time_auto_picks_a_column_by_its_values_and_says_why(engine):
     why = selection["refused"]
     assert "TIME_MIN_READ" in why["closed_on"] and "TEMPORAL_MIN_BINS" in why["two_days"] and why["loaded_on"] == "one instant: no period"
     named = uploads.resolve_time(frame, "auto", "auto", None, settings, categories="visit_date", bins="m:4")[1]
+    assert named is not None
     assert named["chosen"] == "updated_at" and "another role" in named["refused"]["visit_date"]  # a category, not the time
     assert uploads.resolve_time(frame, "updated_at", "auto", None, settings) == ("updated_at", None)  # named: as before
     with pytest.raises(IngestionError, match="TEMPORAL_MIN_BINS"):  # a named column that carries no series is refused, as before
@@ -94,6 +96,7 @@ def test_time_auto_reads_every_row_once_and_checks_the_rows_each_level_counts(en
     frame["one_day_on_map"] = np.where(unlocated, weeks.dt.strftime("%Y-%m-%d"), "2031-03-10")
     frame["mixed"] = np.where(unlocated, weeks.dt.strftime("%Y-%m-%d"), weeks.dt.strftime("%d/%m/%Y"))
     on_map = uploads.resolve_time(frame, "auto", "auto", None, engine.settings, locator="latitude,longitude")[1]
+    assert on_map is not None
     assert on_map["chosen"] is None and set(on_map["refused"]) == {"one_day_on_map", "mixed"} and on_map["read"]["one_day_on_map"] == 1.0
     assert uploads.resolve_time(frame, "auto", "auto", None, engine.settings)[0] == "one_day_on_map"  # every row: weeks of days
     path = tmp_path / "points.csv"

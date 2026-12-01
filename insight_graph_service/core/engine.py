@@ -400,8 +400,10 @@ class Engine:
                 selection = auto_levels(path, locator.strip(), self.settings.miner, self.settings.region_levels, where)
             if time:  # a named column over the file's rows (a geo level's points again at VALIDATING); auto picks one
                 assert grid is not None  # parsed above with the time column
-                options = {"locator": locator.strip() if geo else None, "table": table, "categories": categories, "bins": bins}
-                time, picked = uploads.resolve_time(rows, time, grid, tz, self.settings, **options)
+                where_is = locator.strip() if geo else None
+                time, picked = uploads.resolve_time(
+                    rows, time, grid, tz, self.settings, locator=where_is, table=table, categories=categories, bins=bins
+                )
         except IngestionError as exc:
             refused = PipelineError(exc.code, str(exc))
         if not path.exists():  # the workspace was reset while the file streamed in or was read
