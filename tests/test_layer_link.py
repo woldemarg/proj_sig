@@ -25,7 +25,7 @@ from insight_graph_service.core.engine import PipelineError
 from insight_graph_service.core.geo_views import geo_profile
 from insight_graph_service.server.app import create_app
 from subgroup_miner.config import MinerConfig
-from subgroup_miner.context import NONE_NEARBY
+from subgroup_miner.context import NONE_NEARBY, ContextSource, context_layer
 from subgroup_miner.discovery import _event_weights, _median_z, _per_event, _weighted_median, _weighted_stats, recompute_statistics, run_discovery
 from subgroup_miner.ingestion import check_counts, load_dataset, parse_ring
 
@@ -475,3 +475,13 @@ def test_the_prompts_band_words_follow_the_layers_band_count():
     assert "quarters" in four["context_bars_band"]
     for k in (1, 2, 3, 4):  # the top band is the top band in both languages
         assert band_words(k, k) in ("the most", "some") and wording.layer_band_words(k, k + 1) in ("найбільше", "є")
+
+
+def test_a_layer_at_level_0_is_dealt_over_the_cells_it_touches_as_one_block():
+    """Level 0 has no parent: the deal runs over the touched cells as one block, not each cell alone (which would keep
+    every count in place, so the null reproduced, and refused, every cohort)."""
+    cell = h3.latlng_to_cell(10.0, 10.0, 0)
+    disk = h3.grid_disk(cell, 1)
+    lat, lon = zip(*(h3.cell_to_latlng(c) for c in disk))
+    layer = context_layer(ContextSource("toy", np.array(lat), np.array(lon)), np.array([cell]), 0, 1)
+    assert len(layer.counts) == len(disk) and layer.counts.sum() == len(disk) and set(layer.parents.tolist()) == {0}

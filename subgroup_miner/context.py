@@ -55,9 +55,9 @@ class ContextLayer:
 def context_layer(source: ContextSource, target_cells: np.ndarray, resolution: int, ring: int) -> ContextLayer:
     """``source`` counted at ``resolution`` over the children of every parent that a target cell's ``ring``-disk touches."""
     disks = [h3.grid_disk(c, ring) for c in target_cells]
-    parent = (lambda c: h3.cell_to_parent(c, resolution - 1)) if resolution else (lambda c: c)
+    parent = (lambda c: h3.cell_to_parent(c, resolution - 1)) if resolution else (lambda c: "")  # level 0: one block
     parents = {parent(c) for disk in disks for c in disk}
-    cells = sorted({ch for p in parents for ch in (h3.cell_to_children(p, resolution) if resolution else [p])})
+    cells = sorted({ch for p in parents for ch in h3.cell_to_children(p, resolution)} if resolution else {c for disk in disks for c in disk})
     pos = {c: i for i, c in enumerate(cells)}
     ok = np.isfinite(source.lat) & np.isfinite(source.lon)
     counts = np.zeros(len(cells))

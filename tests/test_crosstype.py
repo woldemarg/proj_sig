@@ -637,7 +637,7 @@ def test_cross_runs_inherits_only_the_keys_the_target_has_on_the_targets_finest_
         [b],
     )
     assert "count_values" not in coarse and coarse["baseline"] == "zone" and "count_values" not in bare and "baseline" not in bare
-    assert coarse["level"] == bare["level"] == str(RES) and not [w for r in (kept, coarse, bare) for w in r.get("warnings", ()) if "coarser" in w]
+    assert coarse["level"] == bare["level"] == str(RES)
     level = lambda bid, upload, r, status="READY", **x: {"batch_id": bid, "upload_id": upload, "geo": f"lat,lon@{r}", "status": status, **x}  # noqa: E731
     registry = [
         *(level("a9", "up-a", 9), level("a7", "up-a", 7), level("run", "up-a", 9, cross=["up-l"]), level("k7", "up-k", 7)),

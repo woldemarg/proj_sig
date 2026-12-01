@@ -586,8 +586,8 @@ def cross_runs(
     the dataset id of the reading the run is asked from (the card's): that record's options and trust, not the
     level's latest. The levels: ``levels`` when given (each one of the target's), otherwise the target's finest — a
     layer is counted from its points on the target's grid, so the levels a mined layer was read at say nothing about
-    the run —, each read from its latest processed record, never a repeat's (``SKIPPED``); any level, the finest an
-    upload's points fill at ``@auto`` included. One ``Engine.submit`` keyword set per level, finest first: the level's own record's options
+    the run —, each read from its latest processed record, never a repeat's (``SKIPPED``). One ``Engine.submit``
+    keyword set per level, finest first: the level's own record's options
     and trust, ``cross`` naming the layer's upload, the context entry's time rule (``layer_time``) and, for a target
     with a time column, a warning for an event layer (``time_warning``): read as static over its whole span. ``align``
     ``span`` counts an event layer's events within the target's span only (its own reading's time record) — the
@@ -720,7 +720,7 @@ def cross_state(batches: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if n := runs.get(b.get("upload_id")):
             out.setdefault(b["batch_id"], {})["layer_of"] = n
         mined = b.get("status") == "READY" or (b.get("error") or {}).get("code") == "no_viable_insights"  # read, mined: a layer may add
-        if mined and "upload_id" in b and "cross" not in b and resolution(b) is not None and resolution(b) == finest.get(b["upload_id"]):
+        if mined and "upload_id" in b and "cross" not in b and finest.get(b["upload_id"], -1) == resolution(b):
             out.setdefault(b["batch_id"], {})["linkable"] = True
     return out
 

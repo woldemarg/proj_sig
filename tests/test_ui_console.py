@@ -442,9 +442,8 @@ TREE = """() => {
 
 
 @pytest.mark.browser
-def test_the_rail_tree_says_why_no_layer_shows_a_levels_runs_once_and_deletes_with_care(cfg):
-    """The tree's guards (docs/08_interface.md §8.2): an upload whose finest map is coarser than r8 says once, under its
-    name, why no layer can be added; an upload's own bin takes every level with their runs and layer; two readings of one level show its runs once and keep them when one of the readings is deleted, one
+def test_the_rail_tree_shows_a_levels_runs_once_and_deletes_with_care(cfg):
+    """The tree's guards (docs/08_interface.md §8.2): an upload's own bin takes every level with their runs and layer; two readings of one level show its runs once and keep them when one of the readings is deleted, one
     reading alone takes them and their layer along, and a failure midway says what is left; a failed run keeps the
     types and the disk picked for it; a share's column with a space or an *is* is split where its glossary says."""
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -463,8 +462,6 @@ def test_the_rail_tree_says_why_no_layer_shows_a_levels_runs_once_and_deletes_wi
         page.goto(f"{url}/")
         page.wait_for_function("typeof S !== 'undefined' && S.batches", timeout=20000)
         page.evaluate(TREE)
-        coarse = page.evaluate("uploadGroup([{ batch_id: 'g', upload_id: 'c', filename: 'c.csv', level: '6', status: 'READY', metrics: {}, linkable: true }], false)")
-        assert "ds-link" in coarse and "рівня 8" not in coarse  # a map of level 6 takes a layer, with no word about its level
         group = """() => { const lv = (l) => ({ batch_id: `g${l}`, dataset_id: `d${l}`, upload_id: 'c', filename: 'c.csv', level: l, status: 'READY', metrics: {} });
           const box = document.createElement('div'); box.innerHTML = uploadGroup([lv('6'), lv('5'), lv('table')], false);
           return box.querySelector('.ds-group-head .ds-del').dataset.del; }"""

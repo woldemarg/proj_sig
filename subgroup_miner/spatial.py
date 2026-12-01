@@ -124,9 +124,8 @@ def parse_geo_levels(spec: str, default_resolution: int) -> list[tuple[str, int]
 def select_levels(lat: np.ndarray, lon: np.ndarray, region_levels: tuple[int, ...], *, min_rows: int, min_cell_points: int) -> dict[str, Any]:
     """The resolutions ``@auto`` picks for these points (docs/02_discovery.md §2.9): the finest of
     ``GEO_AUTO_RESOLUTIONS`` with at least ``min_rows`` dense cells (of at least ``min_cell_points`` points), which hold
-    ``GEO_DENSE_POINTS_MIN`` of the points, and at most ``GEO_AUTO_MAX_CELLS`` cells (``cap_cells``): those of the finest of ``region_levels`` not finer
-    than it, where its patterns' IN_REGION edges lie, or its own when it is finer than every region level or below them
-    (the coarsest such level when every one has more), then the coarser ``region_levels`` that keep
+    ``GEO_DENSE_POINTS_MIN`` of the points, and at most ``GEO_AUTO_MAX_CELLS`` cells (``cap_cells``, counted at the
+    level ``cap_of`` names; the coarsest such level when every one has more), then the coarser ``region_levels`` that keep
     ``GEO_AUTO_MIN_CELLS`` cells, at most ``GEO_LEVELS_MAX`` in all.
     Returns ``{chosen, capped, candidates: {res: {cells, dense_cells, dense_points, median_points, cap_cells}}, reasons: {res: why}}``,
     ``capped`` the finer resolutions left out by the cap alone, finest first; keyed by the resolution as text (as JSON

@@ -117,7 +117,6 @@ function uploadGroups(cards) {
   return [...groups.values()].map((g) => g.sort((a, b) => levelRank(a) - levelRank(b)));
 }
 
-
 const binOf = (ids, name, busy, title, layer = "") =>  // a bin for one dataset, a file's levels, or a layer's run (``layer``)
   `<button type="button" class="ds-del ds-icon" data-del="${esc(ids.join(" "))}" data-name="${esc(name)}"${layer ? ` data-layer="${esc(layer)}"` : ""} aria-label="Видалити" ` +
   `title="${busy ? "Іде обробка: видалення відхиляється, доки вона не скінчиться" : title}"${busy ? " disabled" : ""}>${ICON.bin}</button>`;
@@ -151,7 +150,7 @@ function uploadGroup(cards, busy) {
      *+ Додати шар* under the level that can take one: its finest mined map */
   const levels = cards.filter((b) => !b.cross), runs = cards.filter((b) => b.cross);
   const ready = levels.filter((b) => b.status === "READY").length, neutral = (b) => ready > 0 && emptyLevel(b);
-  const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable), finest = levels.find(geoLevel);  // finest first
+  const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable);  // finest first
   const layer = (r) => dsRow(r, runLayers(r), busy, { neutral: verdict(r), layer: r.cross[0] });
   const owner = (r) => levels.find((b) => b.level === r.level && b.status === "READY") || levels.find((b) => b.level === r.level);  // two readings of one level: the first READY one shows its runs
   const under = (b) => {

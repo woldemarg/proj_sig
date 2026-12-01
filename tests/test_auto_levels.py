@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 from perf_benchmark import write_synthetic_points
 
+from insight_graph_service.core.demo import DEMO_DIR, demo_datasets
 from insight_graph_service.core.engine import PipelineError
 from insight_graph_service.core.settings import PROJECT_ROOT
 from subgroup_miner.config import MinerConfig
@@ -32,8 +33,8 @@ def test_auto_picks_the_levels_from_the_points(points_csv, engine, tmp_path, mon
     }
     assert finest == {2_000: 6, 50_000: 8}  # the denser file the finer level; 8 counts its ~10,000 cells' regions at 7
     dense = np.random.default_rng(7)  # a wide set dense on 9 too: ~13,000 cells on 9, ~9,000 on 8, ~4,000 on 7
-    spots = 36 + dense.random(9_000) * 1.6, -120 + dense.random(9_000) * 1.6
-    lat, lon = (np.repeat(s, 8) + dense.normal(0, 3e-4, 72_000) for s in spots)
+    centres = 36 + dense.random(9_000) * 1.6, -120 + dense.random(9_000) * 1.6
+    lat, lon = (np.repeat(s, 8) + dense.normal(0, 3e-4, 72_000) for s in centres)
     wide_fine = select_levels(lat, lon, levels, min_rows=50, min_cell_points=5)
     assert wide_fine["chosen"] == [8, 7] and wide_fine["candidates"]["9"]["cap_cells"] > 5_000  # 9 counts its own: never past 8
     assert wide_fine["candidates"]["8"]["cap_cells"] == wide_fine["candidates"]["7"]["cells"] < 5_000 < wide_fine["candidates"]["8"]["cells"]
@@ -55,7 +56,9 @@ def test_auto_picks_the_levels_from_the_points(points_csv, engine, tmp_path, mon
     picked = select_levels(35 + big.random(80_000) * 3, -121 + big.random(80_000) * 2.5, levels, min_rows=50, min_cell_points=5)
     assert picked["chosen"] == [6] and "GEO_AUTO_MAX_CELLS" in picked["reasons"]["7"] and "GEO_AUTO_MIN_CELLS" in picked["reasons"]["5"]
     box = 35 + big.random(80_000) * 3, -121 + big.random(80_000) * 2.5
-    assert select_levels(*box, (5, 3, 1), min_rows=50, min_cell_points=5)["chosen"] == [6]  # finer than every region level: its own cells
+    assert select_levels(*box, (5, 3, 1), min_rows=50, min_cell_points=5)["chosen"] == [
+        6
+    ]  # 6 counts its regions at 5 (313 cells); 7, finer, its own 13,512
     with monkeypatch.context() as m:  # a cap of 300: 6 counts the cells of 5, 4 those of 3
         m.setattr("subgroup_miner.spatial.GEO_AUTO_MAX_CELLS", 300)
         capped = select_levels(*box, levels, min_rows=50, min_cell_points=5)
@@ -87,6 +90,30 @@ def test_auto_picks_the_levels_from_the_points(points_csv, engine, tmp_path, mon
     assert exc.value.code == "invalid_options" and len(list(engine.ws.uploads_dir.glob("*"))) == 1  # not kept
 
 
+def test_every_shipped_auto_set_reads_at_its_levels():
+    """Each shipped set with ``@auto``, as its manifest reads it, at the levels its pages and measurements name: the
+    level above the finest region level counting its regions' cells (docs/02_discovery.md §2.9) moves none of them."""
+    cfg, levels = MinerConfig(), (7, 5, 3, 1)
+    chosen = {
+        d["key"]: auto_levels(DEMO_DIR / d["file"], d["options"]["geo"].partition("@")[0], cfg, levels)["chosen"]
+        for d in demo_datasets()
+        if d["options"].get("geo", "").endswith("@auto")
+    }
+    assert chosen == {
+        "sf_fire_calibration": [9],
+        "sf_fire_holdout_a": [10],
+        "sf_fire_holdout_b": [10],
+        "sf_fire_calls": [9],
+        "chicago_crashes": [9],
+        "chicago_crimes": [9],
+        "chicago_crimes_2024": [9],
+        "nyc_collisions": [8],
+        "us_accidents": [9],
+        "uk_road_safety": [8],
+        "us_wildfires": [6, 5],
+    }
+
+
 def test_an_auto_level_with_nothing_names_the_level_the_cap_left_out(engine, tmp_path, monkeypatch):
     """``@auto``'s finest level that finds nothing while finer ones were left out by ``GEO_AUTO_MAX_CELLS`` alone: the
     batch's error names the nearest of them as the explicit option to try."""
@@ -94,7 +121,7 @@ def test_an_auto_level_with_nothing_names_the_level_the_cap_left_out(engine, tmp
     lat, lon = 36 + rng.random(40_000) * 0.5, -120 + rng.random(40_000) * 0.5
     frame = pd.DataFrame({"latitude": lat, "longitude": lon, "sector": np.where(lat > 36.25, "north", "south"), "load": rng.normal(10, 2, 40_000)})
     frame.to_csv(path := tmp_path / "noise.csv", index=False)
-    monkeypatch.setattr("subgroup_miner.spatial.GEO_AUTO_MAX_CELLS", 400)  # 8 (3,200 cells) and 7 (500) over it, 6 under
+    monkeypatch.setattr("subgroup_miner.spatial.GEO_AUTO_MAX_CELLS", 400)  # 8 and 7 over it (both count the 497 cells of 7), 6 under
     with path.open("rb") as f:
         (record,) = engine.upload("noise.csv", f, geo="latitude,longitude@auto")
     assert record["profile"]["geo"]["levels"]["capped"] == [8, 7]
