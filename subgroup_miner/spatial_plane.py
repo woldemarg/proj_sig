@@ -1,13 +1,14 @@
 """The derived spatial plane of the committed geo patterns (docs/06_graph_and_storage.md §6.1): from each dataset's
 cells and its patterns' extents the regions, IN_REGION, PARENT_OF, CO_LOCATED and compactness (``derive_spatial``), a
 table level placed on the map by a geo level of its upload (``place_table``), and the map's geometry — a question's
-zone (``parse_zone``, ``geometry_to_cells``, ``zone_overlap``), a table's points in cells and against drawn zones (``point_cells``, ``cell_columns``, ``zone_places``), a
+zone (``parse_zone``, ``geometry_to_cells``, ``points_in_zone``, ``zone_measures``), a table's points in cells and against drawn zones (``point_cells``, ``cell_columns``, ``drawn_zones``, ``drawn_zone_lists``), a
 pattern's footprint, cell centres, boundaries and WKT.
 The ingest of points into cells, the neighbourhood statistics and the n_eff correction stay in ``spatial``.
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
@@ -18,13 +19,14 @@ import h3
 import numpy as np
 from scipy.stats import binom, false_discovery_control
 
-from insight_contracts import region_node_id
+from insight_contracts import ZoneFit, ZonePlace, region_node_id
 from subgroup_miner.spatial import (
     COLOCATED_TOP,
     GEO_COLOCATION_MIN,
     GEO_FOOTPRINT_SHARE,
     GEO_LIFT_MIN,
     GEO_LIFT_MIN_REGIONS,
+    GEO_LIFT_PRIOR,
     GEO_LINK_FDR,
     GEO_LINK_MIN_EVENTS,
     GEO_LOCATED_MIN,
@@ -331,29 +333,69 @@ def parse_zone(cells: list[str]) -> frozenset[str]:
     return frozenset(cells)
 
 
-# ponytail: no size cap; a continent at resolution 10 takes minutes. Cap by the shape's area before exposing it beyond localhost
+MAX_ZONE_CELLS = 1_000_000  # the cells one zone may take at the level it is read at, bounded before it is filled
+
+
+class ZoneTooLarge(SpatialError):
+    """A zone over ``MAX_ZONE_CELLS`` cells at the resolution asked."""
+
+
+def _ring_area(ring: list[list[float]]) -> float:
+    """Signed area in steradians of a ring whose edges are straight in longitude and latitude, each edge over 180° of
+    longitude taken across the antimeridian: Green's theorem, ∮ sin φ dλ along each edge."""
+    total = 0.0
+    for (x1, y1, *_), (x2, y2, *_) in zip(ring, [*ring[1:], ring[0]], strict=True):
+        dx = x2 - x1 - 360 * round((x2 - x1) / 360)
+        mid, half = math.radians(y1 + y2) / 2, math.radians(y2 - y1) / 2
+        total += math.radians(dx) * math.sin(mid) * (math.sin(half) / half if half else 1.0)
+    return total
+
+
+def _over_cap(shape: h3.H3Shape, resolution: int) -> bool:
+    """Whether H3 fills ``shape`` with over ``MAX_ZONE_CELLS`` cells at ``resolution``, read from the coarsest level down
+    so the work stays bounded: the cells touching it bound the fill from above, those inside it from below (a cell holds
+    at least 0.8 of 7^k cell centres k levels finer, pentagons included; half is taken); still undecided 3 levels up, it is over."""
+    for coarse in range(max(resolution - 3, 0) + 1):
+        per_cell = 7 ** (resolution - coarse)
+        if len(h3.h3shape_to_cells_experimental(shape, coarse, contain="overlap")) * per_cell <= MAX_ZONE_CELLS:
+            return False
+        if len(h3.h3shape_to_cells_experimental(shape, coarse, contain="full")) * per_cell // 2 > MAX_ZONE_CELLS:
+            return True
+    return True
+
+
 def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[str]:
     """The cells at ``resolution`` whose centres lie in ``geometry``: a GeoJSON Polygon, MultiPolygon, Feature or
     FeatureCollection (its own ``bbox`` member is metadata), ``{"center": [lon, lat], "radius_m": r}`` or
-    ``{"bbox": [west, south, east, north]}`` in degrees, west <= east (a box across 180° is a MultiPolygon of two). A shape that holds no
-    cell centre gives the cells under its vertices (a circle: the cell under its centre)."""
+    ``{"bbox": [west, south, east, north]}`` in degrees, west <= east (a box across 180° is a MultiPolygon of two; one wider
+    than 180° is read as its two halves). A shape that holds no cell centre gives the cells under its vertices (a circle:
+    the cell under its centre). A polygon of no area is refused, a shape over ``MAX_ZONE_CELLS`` cells with ``ZoneTooLarge``."""
     try:
         if "bbox" in geometry and "type" not in geometry:
             w, s, e, n = map(float, geometry["bbox"])
             if not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90):
                 raise SpatialError(f"bbox {[w, s, e, n]} is not [west, south, east, north] in degrees with west <= east, south <= north")
-            geometry = {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
+            cuts = [w, (w + e) / 2, e] if e - w > 180 else [w, e]  # H3 reads an edge over 180° across the antimeridian
+            boxes = [[[[a, s], [b, s], [b, n], [a, n], [a, s]]] for a, b in itertools.pairwise(cuts)]
+            geometry = {"type": "MultiPolygon", "coordinates": boxes}
         if "center" in geometry:
             lon, lat = map(float, geometry["center"])
             if not (abs(lon) <= 180 and abs(lat) <= 90):
                 raise SpatialError(f"center {[lon, lat]} is not [lon, lat] in degrees")
             radius, centre = float(geometry["radius_m"]), h3.latlng_to_cell(lat, lon, resolution)
             k = int(radius / (1.5 * h3.average_hexagon_edge_length(resolution, "m"))) + 2  # ring k lies at least 1.5·k edges away
+            if 3 * k * (k + 1) + 1 > MAX_ZONE_CELLS:
+                raise ZoneTooLarge(f"a circle of {radius:g} m holds over {MAX_ZONE_CELLS:,} cells at resolution {resolution}")
             inside = {c for c in h3.grid_disk(centre, k) if h3.great_circle_distance(h3.cell_to_latlng(c), (lat, lon), "m") <= radius}
             return frozenset(inside or {centre})
         kind = geometry.get("type")
         if kind == "FeatureCollection":
-            return frozenset().union(*(geometry_to_cells(f, resolution) for f in geometry["features"]))
+            union: set[str] = set()
+            for feature in geometry["features"]:
+                union |= geometry_to_cells(feature, resolution)
+                if len(union) > MAX_ZONE_CELLS:
+                    raise ZoneTooLarge(f"the zone holds over {MAX_ZONE_CELLS:,} cells at resolution {resolution}")
+            return frozenset(union)
         if kind == "Feature":
             return geometry_to_cells(geometry["geometry"], resolution)
         if kind not in ("Polygon", "MultiPolygon"):
@@ -364,44 +406,31 @@ def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[st
             "type": "MultiPolygon",
             "coordinates": [[[[x if -180 <= x <= 180 else (x + 180) % 360 - 180, y] for x, y, *_ in ring] for ring in poly] for poly in polygons],
         }
-        cells = set(h3.geo_to_cells(geometry, resolution))
+        area = sum(abs(_ring_area(poly[0])) - sum(abs(_ring_area(r)) for r in poly[1:]) for poly in geometry["coordinates"])
+        if area < 1e-14:  # under half a square metre: vertices on one point or one line
+            raise SpatialError("the polygon has no area")
+        if _over_cap(shape := h3.geo_to_h3shape(geometry), resolution):  # H3's own fill: a crossed ring and stray holes too
+            raise ZoneTooLarge(f"the zone holds over {MAX_ZONE_CELLS:,} cells at resolution {resolution}")
+        cells = set(h3.h3shape_to_cells(shape, resolution))
         if not cells:
             rings = [r for poly in geometry["coordinates"] for r in poly]
             cells = {h3.latlng_to_cell(float(lat), float(lon), resolution) for ring in rings for lon, lat in ring}
         return frozenset(cells)
     except (
         AttributeError,
+        IndexError,
         KeyError,
         OverflowError,
         TypeError,
         ValueError,
         h3.H3BaseException,
     ) as exc:  # SpatialError is a ValueError; H3 refuses a ring of no area with its own
-        raise SpatialError(str(exc) if isinstance(exc, SpatialError) else f"unreadable geometry: {type(exc).__name__}: {exc}") from exc
+        if isinstance(exc, SpatialError):
+            raise
+        raise SpatialError(f"unreadable geometry: {type(exc).__name__}: {exc}") from exc
 
 
-ZONE_RING = 1  # "adjacent": the zone's cells and their first ring, the neighbourhood of the cell table
 CELL_PARENTS = 2  # the coarser cell columns of an exported table, beside its cells at the asked resolution
-
-
-def _in_polygon(lon: np.ndarray, lat: np.ndarray, polygon: dict[str, Any]) -> np.ndarray:
-    """Which points a GeoJSON Polygon holds: an even-odd ray cast over its rings (a hole takes its points out), each
-    longitude taken around the ring's first so a ring across 180° stays whole."""
-    if polygon.get("type") != "Polygon":
-        raise SpatialError(f"a drawn zone is a GeoJSON Polygon, not {polygon.get('type')!r}")
-    inside = np.zeros(len(lon), dtype=bool)
-    try:
-        for ring in polygon["coordinates"]:
-            pts = np.asarray(ring, dtype=float)[:, :2]
-            x0 = pts[0, 0]
-            xs, ys, px = x0 + (pts[:, 0] - x0 + 540) % 360 - 180, pts[:, 1], x0 + (lon - x0 + 540) % 360 - 180
-            for i in range(len(pts)):
-                xi, yi, xj, yj = xs[i], ys[i], xs[i - 1], ys[i - 1]
-                if yi != yj:
-                    inside ^= ((yi > lat) != (yj > lat)) & (px < (xj - xi) * (lat - yi) / (yj - yi) + xi)
-    except (IndexError, KeyError, TypeError, ValueError) as exc:  # an empty or ragged ring
-        raise SpatialError(f"unreadable polygon: {type(exc).__name__}: {exc}") from exc
-    return inside
 
 
 def cell_column_names(resolution: int) -> list[str]:
@@ -429,16 +458,30 @@ def cell_columns(lat: np.ndarray, lon: np.ndarray, resolution: int) -> dict[str,
     return columns
 
 
-def zone_places(lat: np.ndarray, lon: np.ndarray, cell: np.ndarray, resolution: int, polygon: dict[str, Any]) -> tuple[np.ndarray, int]:
-    """Each point's place against a drawn zone -> (places, the zone's cell count): ``inside`` the polygon, its edges
-    straight in degrees; ``adjacent``, outside it in a zone cell or one of its ``ZONE_RING`` neighbours; ``far``; and
-    ``unlocated`` without a valid point, in no place. ``cell``: each point's cell at ``resolution`` (``point_cells``); the
-    zone's cells are ``geometry_to_cells``'s, as a question reads it."""
-    inside = np.isfinite(lat) & np.isfinite(lon) & _in_polygon(lon, lat, polygon)
-    zone = geometry_to_cells(polygon, resolution)
-    near = set().union(*(h3.grid_disk(c, ZONE_RING) for c in zone))
-    outside = np.where(cell == "", "unlocated", np.where(np.isin(cell, list(near)), "adjacent", "far"))
-    return np.where(inside, "inside", outside), len(zone)
+def drawn_zones(zones: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+    """Drawn zones (id, shape) as the polygons every reading of them takes: each a GeoJSON Polygon, its other members
+    dropped (``geometry_to_cells`` reads a ``center`` first; a question's zone may be one, a drawn zone never). An id that
+    repeats is refused."""
+    if len({zone_id for zone_id, _ in zones}) != len(zones):
+        raise SpatialError("two zones share an id")
+    for _, shape in zones:
+        if shape.get("type") != "Polygon":
+            raise SpatialError(f"a drawn zone is a GeoJSON Polygon, not {shape.get('type')!r}")
+    return [(zone_id, {"type": "Polygon", "coordinates": shape.get("coordinates")}) for zone_id, shape in zones]
+
+
+def drawn_zone_lists(zones: list[tuple[str, dict[str, Any]]], resolution: int) -> dict[str, frozenset[str]]:
+    """Drawn zones (``drawn_zones``) as cell lists at ``resolution``: id -> the zone's cells, those whose centres its
+    polygon holds (``geometry_to_cells``), and nothing around them: what lies near a zone is its reader's to build from
+    the cells. A row is in a zone when its cell at ``resolution`` is listed for it (``point_cells``), never by its point
+    against the polygon: the rule ``points_in_zone`` reads a question's zone by, at the level of the table read. A zone
+    that holds no cell is refused."""
+    lists = {}
+    for zone_id, polygon in drawn_zones(zones):
+        if not (cells := geometry_to_cells(polygon, resolution)):
+            raise SpatialError(f"zone {zone_id!r} holds no cell: its polygon is empty")
+        lists[zone_id] = cells
+    return lists
 
 
 def cells_inside(cells: np.ndarray, area: Iterable[str]) -> np.ndarray:
@@ -468,19 +511,75 @@ def build_projection(cells: np.ndarray, other: np.ndarray) -> Callable[[np.ndarr
     return lambda rows: np.flatnonzero(np.isin(parent, rows))
 
 
-def zone_overlap(cells: np.ndarray, covers: dict[str, np.ndarray], zone: frozenset[str]) -> dict[str, float]:
-    """How much each pattern and ``zone`` are one place: ``|P ∩ Z| / sqrt(|P| · |Z|)`` over one dataset's cells (``geo.npz``)
-    and extents (``covers``), ``Z`` the dataset's cells inside the zone (``cells_inside``). A focus that is the zone
-    scores 1, as does a pattern that is; a pattern far larger or smaller than the zone scores little; one outside it 0."""
+def points_in_zone(lonlat: np.ndarray, zone: frozenset[str]) -> np.ndarray:
+    """Which points a zone holds: those whose cell at a zone cell's resolution is a zone cell, whatever level counts them,
+    so an event is in the zone or not alike on every level (docs/07_question_answering.md §7.2)."""
+    lon, lat = (lonlat[:, 0], lonlat[:, 1]) if len(lonlat) else (np.zeros(0), np.zeros(0))
+    inside = np.zeros(len(lon), dtype=bool)
+    by_res: defaultdict[int, set[str]] = defaultdict(set)
+    for c in zone:
+        by_res[h3.get_resolution(c)].add(c)
+    for res, group in by_res.items():
+        inside |= np.fromiter((c in group for c in point_cells(lat, lon, res)), dtype=bool, count=len(lon))
+    return inside
+
+
+def zone_measures(
+    cells: np.ndarray, point_cell: np.ndarray, in_zone: np.ndarray, covers: dict[str, np.ndarray], zone: frozenset[str], by_points: bool
+) -> dict[str, ZonePlace]:
+    """How each pattern lies in ``zone`` over one level's ``cells`` and points (``geo.npz``; ``in_zone``:
+    ``points_in_zone``), ``covers`` pattern -> its rows: cell rows, or point rows when ``by_points`` (a table level placed
+    by this one) (docs/07_question_answering.md §7.2). ``overlap`` is ``|P ∩ Z| / sqrt(|P| · |Z|)`` over cells, ``Z`` the
+    cells inside the zone (``cells_inside``); ``share``, ``cover``, ``ratio`` and ``lift`` are over located events."""
     if not len(cells):
         return {}
     inside = cells_inside(cells, zone)
-    out, size = {}, int(inside.sum())
+    located = point_cell >= 0
+    held = located & in_zone
+    per_cell, zone_cell = (np.bincount(point_cell[m], minlength=len(cells)) for m in (located, held))
+    size, n_zone, total = int(inside.sum()), int(held.sum()), int(located.sum())
+    out = {}
     for pid, rows in covers.items():
-        rows = np.unique(np.asarray(rows, dtype=np.int64))
-        hit = int(inside[rows].sum())
-        out[pid] = round(hit / float(np.sqrt(len(rows) * size)), 4) if hit else 0.0
+        rows = np.asarray(rows, dtype=np.int64)
+        if by_points:
+            points = rows[located[rows]]
+            extent, x, mine = np.unique(point_cell[points]), int(in_zone[points].sum()), len(points)
+        else:
+            extent = np.unique(rows)
+            x, mine = int(zone_cell[extent].sum()), int(per_cell[extent].sum())
+        hit = int(inside[extent].sum())
+        expected = mine * n_zone / total if total else 0.0
+        out[pid] = ZonePlace(
+            overlap=round(hit / float(np.sqrt(len(extent) * size)), 4) if hit else 0.0,
+            share=round(x / mine, 4) if mine else 0.0,
+            cover=round(x / n_zone, 4) if n_zone else 0.0,
+            ratio=round(x / expected, 2) if expected else 0.0,
+            lift=round(float(smoothed_lift(x, expected)), 2),
+            fit=zone_fit(x, mine, n_zone, total),
+        )
     return out
+
+
+def smoothed_lift(x: float | np.ndarray, expected: float | np.ndarray) -> np.ndarray:
+    """An insight's events in a place against the map's rate, ``GEO_LIFT_PRIOR`` pseudo-events added to both: ranking only."""
+    return np.asarray((np.asarray(x) + GEO_LIFT_PRIOR) / (np.asarray(expected) + GEO_LIFT_PRIOR))
+
+
+def zone_fit(x: int, mine: int, n_zone: int, total: int) -> ZoneFit:
+    """How an insight of ``mine`` located events, ``x`` of them in a zone of ``n_zone`` of the map's ``total``, lies in
+    it (docs/07_question_answering.md §7.2): ``inside`` or ``concentrated`` only where the zone's events fall in it
+    beyond chance (the binomial tail of IN_REGION, docs/06_graph_and_storage.md §6.1), ``few`` below a place's least events."""
+    if not x:
+        return "outside"
+    expected = mine * n_zone / total
+    beyond = binom.sf(x - 1, n_zone, mine / total) <= GEO_LINK_FDR
+    if beyond and x >= GEO_FOOTPRINT_SHARE * mine and mine - x <= (mine - expected) / GEO_LIFT_MIN:  # and rarer than the map outside
+        return "inside"
+    if x < link_min_events(mine):
+        return "few"
+    if beyond and x >= GEO_LIFT_MIN * expected:
+        return "concentrated"
+    return "map-wide" if x >= expected / GEO_LIFT_MIN else "elsewhere"
 
 
 def footprint(point_cell: np.ndarray, members: np.ndarray, share: float = GEO_FOOTPRINT_SHARE) -> tuple[np.ndarray, np.ndarray]:

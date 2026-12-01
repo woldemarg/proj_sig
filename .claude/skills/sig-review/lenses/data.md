@@ -1,64 +1,53 @@
-# Lens: data transfer, transformation and storage
+# Lens: data
 
-Report: `04-data-integrity.md`. Apply the rules of `../SKILL.md`.
+Report: `04-data.md`. Finding ids: `DATA-01`, `DATA-02`, … Apply `../SKILL.md` §3–§7. Do not invent a report format.
 
-Review the integrity of information in the target: is data passed between components, transformed, stored, restored and used in later computations correctly? The contracts live in `insight_contracts/`; storage and the journal formats in `docs/current_docs/06_graph_and_storage.md`; the batch record in `docs/current_docs/09_operations.md`.
+## Ownership
 
-The core question: can the system silently lose, corrupt, mix up or misread information between two processing steps?
+**Mine**
 
-## What to check
+- Fields, types, units, round-trip, journal, snapshot, digests, a partial or mismatched record.
+- A value handed from one function, service, structure or store to another, including a path context that has left the walk that built it (`graph`).
+- Isolation between workspaces and between users, and validation of an external input at the boundary that first accepts it.
 
-### 1. Data-transfer contracts
+**Hand off** — one `Cross-domain dependency` line, status `NEEDS_CLARIFICATION`, then stop.
 
-- Do the expected types, fields and structures match between sender and receiver?
-- Are all required fields passed?
-- Are names, types, units and value semantics consistent?
-- Is important metadata lost?
-- Are missing, empty or invalid values handled correctly?
-- Are there silent conversions that change the meaning of the data?
+- Whether the value is the right quantity → `math`
+- Whether it is the right place → `geo`
+- Whether the in-memory walk was legal → `graph`
+- Whether the calendar is the dataset's → `temporal`
+- The order of calls, the HTTP request and the HTTP response → `system`
+- What the DOM shows → `ux`
+- Unused code → `cleanup`
 
-### 2. Chain of transformations
+## Contract sources
 
-Follow a representative path from source to final consumer. For each material transformation:
+Read `../CONTEXT_MAP.md`, the `data` rows, before this checklist. Those rows are requirements. If a file or chapter named there is absent, say so and apply only the invariants below.
 
-- what came in;
-- what changes;
-- what must be preserved;
-- what the next component receives;
-- whether the actual result matches the contract.
+## Verification checklist
 
-Pay special attention to precision loss, dropped fields, wrong defaults, implicit type coercion and schema drift.
+Apply every project invariant in the `data` rows. Then apply the invariants below. Both are mandatory.
 
-### 3. Storage and restoration
+1. Sender and receiver agree on names, types, units and which fields are required. A silent conversion that changes the meaning is a finding.
+2. On one representative path, each transformation states what came in, what must be preserved, and what the next consumer receives. Precision, a dropped field, a wrong default and schema drift are findings.
+3. A store, cache, file, database or serialisation writes the required data and reads it back as the same value. Partial writes and read errors are handled. Related records stay consistent. Schema versions match.
+4. Two components do not use two versions of one record. Transactions, update order, cache, concurrent changes and idempotency matter only where this change uses them.
+5. An identifier refers to the record that was written. A formally valid structure that points at a different source is a finding.
+6. Workspace isolation: a read or a write names its workspace. A record of workspace A is not returned or overwritten as workspace B. The same holds between users when the contract names a user.
+7. Boundary validation: an upload, a query, an id or a path is checked where it enters, before it is stored or used as a key. A path that escapes the workspace root, an id from another workspace, or a payload that skips the schema is a finding.
 
-If the change uses a store, cache, files, a database or serialisation:
+## Exclusions
 
-- is all required data written;
-- can it be restored correctly after reading;
-- does the meaning survive the round trip;
-- are schema and format versions consistent;
-- are types, precision, identifiers or metadata lost;
-- are partial writes and read errors handled;
-- is integrity between related records kept.
+- A value that survived intact and is the wrong quantity, place, path or period. Name that lens.
+- The caller invoked the writer and the reader in the wrong order. That is `system`.
+- A network timeout with the record unchanged.
+- A contract that does not exist. That is an uncertainty, not a confirmed defect.
 
-### 4. State consistency
+## Required evidence
 
-Check for situations where components use incompatible versions of the same data. Consider transactions, update order, caching, concurrent changes, repeated calls and idempotency — only where relevant to the implementation.
+When you fill **Evidence** and **Reproduction scenario** in the `SKILL.md` §6 template, include:
 
-### 5. Meaning of a stored value
-
-Look for a structure that is formally right but refers to the wrong thing: mixed-up identifiers, a link to a record that was not the one written, a lost source, two versions of one record.
-
-Whether the value is the right statistic, place, path, period or label is that lens. Whether the scenario called the writer and the reader in the wrong order is `system`. This lens owns the bytes between them.
-
-## Expected result
-
-For each finding build the concrete information path and show the point of loss or distortion:
-
-- the data source;
-- the intermediate transformations;
-- the component that receives the result;
-- which value or property is lost or changed;
-- the consequence for the system;
-- the smallest complete fix;
-- an integrity, restoration or contract test.
+- the source, each transformation, and the consumer;
+- the field or property that is lost, retyped, or pointed at the wrong record;
+- the two values (before and after), or the two workspaces when the defect is isolation;
+- the boundary where an external input should have been rejected, when that is the defect.

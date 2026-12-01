@@ -29,13 +29,14 @@ from pydantic import BaseModel, Field, model_validator
 
 from ads_bridge_service.settings import AdsSettings
 from ads_bridge_service.task import (
+    MAX_INSIGHTS,
     METADATA_MD,
-    ZONES_FILE,
-    ZONES_MD,
+    TABLES_MD,
+    ZONE_CELLS_FILE,
     build_domain_md,
     build_metadata_md,
     build_query_parts,
-    build_zones_md,
+    build_tables_md,
     finding_files,
     merge_findings,
     name_tables,
@@ -50,7 +51,6 @@ JOBS_KEPT = 20
 STATUS_RETRIES = 5  # failed reads of an ADS job's status in a row before it is given up
 MAX_FOCUS = 5  # the zones one question may compare
 MAX_ZONES = 50  # the zones a conversation may hold (the graph service's MAX_EXPORT_ZONES)
-ZONES_HEADER = "zone_id,row_id,aoi_zone"  # the graph service's zone_rows CSV
 SESSION_ID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"  # ADS's: a uuid4, a path segment as it is
 ZONE_ID = r"^[A-Za-z0-9_-]{1,16}$"  # the graph service's zone ids
 # the calendar periods the graph reads in a question's text (insight_contracts.wording.PERIOD): what is left without them
@@ -58,6 +58,13 @@ ZONE_ID = r"^[A-Za-z0-9_-]{1,16}$"  # the graph service's zone ids
 _PERIODS = re.compile(r"(?<![\w-])(?:\d{4}-W\d{2}|\d{4}-Q[1-4]|Q[1-4]\s+\d{4}|\d{4}-\d{2}(?:-\d{2})?)(?![\d-])", re.I)
 _HEADER = re.compile(r"^Період:.*$", re.M)  # the console's period line: ADS's, no words of the question
 _WORKSPACE_REFS = re.compile(r"<iframe[^>]*>.*?</iframe>|!?\[([^\]]*)\]\(/workspace/[^)]*\)", re.S)  # files of ADS's own workspace
+
+
+def graph_text(question: str) -> str:
+    """The question's words for the graph: the ``Період:`` line out, and none when only periods are left (a period the
+    text names is ADS's: the graph does not read it, and keeps a token that only looks like one as a word)."""
+    text = _HEADER.sub(" ", question)
+    return text if _PERIODS.sub(" ", text).strip() else ""
 
 
 class TableIn(BaseModel):
@@ -157,14 +164,10 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
 
     app = FastAPI(title="SIG ADS bridge", lifespan=lifespan)
 
-    def ask_graph(question: str, polygon: dict[str, Any] | None, period: list[str] | None) -> list[dict[str, Any]]:
-        """A zone's evidence (None: the whole map's): the graph reads the polygon as the cells of its finest geo level whose
-        centres it holds, and the period bar's days alone (``period_only``): a period the question's text names is ADS's,
-        so the graph does not read it, and keeps a token that only looks like one as a word. A text of periods alone has
-        no words for the graph: a zone is asked alone, the whole map not at all (the graph seeds something for any text)."""
-        text = _HEADER.sub(" ", question)
-        if not _PERIODS.sub(" ", text).strip():
-            text = ""
+    def ask_graph(text: str, polygon: dict[str, Any] | None, period: list[str] | None) -> list[dict[str, Any]]:
+        """A zone's evidence (None: the whole map's) for ``graph_text``'s words: the graph reads the polygon as the cells
+        of its finest geo level whose centres it holds, and the period bar's days alone (``period_only``). No words: a zone
+        is asked alone, the whole map not at all (the graph seeds something for any text)."""
         if not polygon and not text:
             return []
         ask = {"question": text, "use_llm": False, "period_only": True} | ({"geometry": polygon} if polygon else {})
@@ -173,36 +176,47 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
         return select_findings(_checked(http.post(f"{settings.ads_narrator_url}/api/chat/query", json=ask), "sig_failed", "SIG").json())
 
     def zone_findings(body: AskIn, zones: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        """Each asked zone's findings, merged; a zone whose answer to the text holds none inside it is asked alone. No
-        zone asked: the whole map's findings, in no zone."""
+        """Each asked zone's findings, its answer to the text and to the zone alone (the text may seed out of the zone),
+        merged with how each lies in every asked zone. No zone asked: the whole map's findings, in no zone."""
         if not body.focus:
-            return [{k: v for k, v in it.items() if k != "inside"} | {"zones": {}} for it in ask_graph(body.question, None, body.period)]
-        by_zone = {}
+            return [it | {"places": {}} for it in ask_graph(graph_text(body.question), None, body.period)[:MAX_INSIGHTS]]
+        by_zone: dict[str, list[dict[str, Any]]] = {}
         for z in body.focus:
-            found = ask_graph(body.question, zones[z], body.period)
-            if not any(f["inside"] for f in found):  # the text pulled the seeds out of the zone: the zone alone, if it holds any
-                alone = ask_graph("", zones[z], body.period)
-                found = alone if any(f["inside"] for f in alone) else found
-            by_zone[z] = found
-        return merge_findings(by_zone)
+            found: dict[str, dict[str, Any]] = {}
+            for text in dict.fromkeys((graph_text(body.question), "")):
+                for it in ask_graph(text, zones[z], body.period):
+                    found.setdefault(it["pattern_id"], it)
+            by_zone[z] = list(found.values())
+        ids = sorted({it["pattern_id"] for found in by_zone.values() for it in found})
+        ask = {"zones": [{"id": z, "polygon": zones[z]} for z in body.focus], "pattern_ids": ids}
+        places = _checked(http.post(f"{settings.ads_graph_url}/api/geo/places", json=ask), "sig_failed", "SIG places").json() if ids else {}
+        return merge_findings(by_zone, places)
 
-    def place_tables(body: AskIn) -> tuple[list[dict[str, Any]], bytes]:
-        """The picked tables, each with what the graph service tells of it and its rows per zone, and the zones file: which
-        rows each zone of the conversation holds, the layers' cells at the base table's resolution, one column to join on."""
+    def geo_url(t: dict[str, Any], export: str) -> str:
+        """One of the graph service's exports of a table's dataset; the id is one path segment, whatever it holds."""
+        return f"{settings.ads_graph_url}/api/geo/{quote(t['dataset_id'], safe='')}/{export}"
+
+    def place_tables(body: AskIn) -> tuple[list[dict[str, Any]], dict[str, bytes]]:
+        """The picked tables, each with what the graph service tells of it and how many of its rows each asked zone's cells hold,
+        and the zones' file: every cell of each zone of the conversation at the base table's resolution, every table's
+        cell column, so one column tells a row's zone in each of them. No file when the question asks no zone: a table
+        that lists cells would be the one such table of the job, and its reader takes that for the territory."""
         zones = [{"id": z.id, "polygon": z.polygon} for z in body.zones]
-        tables, lines = [], ["zone_id,table,row_id,aoi_zone"]
+        tables = []
         for t in name_tables([t.model_dump() for t in body.tables]):
-            url = f"{settings.ads_graph_url}/api/geo/{quote(t['dataset_id'], safe='')}/zone_rows"  # one path segment, whatever the id holds
-            ask = {"zones": zones, "resolution": t["cells_at"], "layer": t.get("layer")}
-            resp = _checked(http.post(url, json=ask), "sig_failed", f"SIG zones of {t['filename']}")
-            tables.append(t | json.loads(resp.headers["x-zones"]))
-            head, *rows = resp.text.splitlines()
-            if head != ZONES_HEADER:
-                raise StageError("sig_failed", f"SIG zones of {t['filename']}: a CSV headed {head[:80]!r}, not {ZONES_HEADER}")
-            for line in rows:  # an id, a number and a word, no quoting
-                zone, _, rest = line.partition(",")
-                lines.append(f"{zone},{t['file']},{rest}")
-        return tables, ("\n".join(lines) + "\n").encode("utf-8")
+            ask = {"zones": [z for z in zones if z["id"] in body.focus], "resolution": t["cells_at"], "layer": t.get("layer")}
+            told = _checked(http.post(geo_url(t, "zone_counts"), json=ask), "sig_failed", f"SIG zone counts of {t['filename']}").json()
+            # its `resolution` is the export's, cells_at: the table keeps its own level (a layer's run grid), which the task compares the two by
+            tables.append(t | told | {"resolution": t["resolution"]})
+        if not body.focus:
+            return tables, {}
+        base = tables[0]
+        ask = {"zones": zones, "resolution": base["cells_at"]}
+        cells = _checked(http.post(geo_url(base, "zone_cells"), json=ask), "sig_failed", f"SIG zone cells of {base['filename']}")
+        head = (cells.text.splitlines() or [""])[0]
+        if head != f"zone_id,h3_r{base['cells_at']}":  # the file ADS is told about, not some other answer of the service
+            raise StageError("sig_failed", f"SIG zone cells of {base['filename']}: a CSV headed {head[:80]!r}")
+        return tables, {ZONE_CELLS_FILE: cells.content}
 
     def table_docs(tables: list[dict[str, Any]]) -> bytes:
         """The metadata documents of the tables (a layer's points have none of their own), as ``metadata.md``."""
@@ -237,11 +251,15 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
         return {"session_id": sid, "kept": kept, "closed": True}
 
     def upload(sid: str, tables: list[dict[str, Any]], files: dict[str, bytes]) -> None:
-        """The tables the session lacks, read from the graph service, and ``files`` (the zones, replacing their last copy)."""
+        """The tables the session lacks, read from the graph service, and ``files`` (the zones, replacing their last copy).
+        The zones' file the session holds is deleted first when this question does not send it: the task describes none."""
         held, sent = session_files(sid), {}
+        if ZONE_CELLS_FILE in held and ZONE_CELLS_FILE not in files:
+            gone = http.post(f"{settings.ads_url}/sessions/{sid}/sources/delete", json={"path": held[ZONE_CELLS_FILE]})
+            _checked(gone, "ads_failed", f"ADS delete {ZONE_CELLS_FILE}")
         for t in tables:
             if t["file"] not in held:
-                url = f"{settings.ads_graph_url}/api/geo/{quote(t['dataset_id'], safe='')}/rows"
+                url = geo_url(t, "rows")
                 asked = {"resolution": t["cells_at"]} | ({"layer": t["layer"]} if t.get("layer") else {})
                 rows = _checked(http.get(url, params=asked), "sig_failed", f"SIG rows of {t['filename']}")
                 sent[t["file"]] = rows.content
@@ -330,8 +348,7 @@ def create_app(settings: AdsSettings | None = None) -> FastAPI:
                 job["session_id"] = _checked(http.post(f"{settings.ads_url}/sessions"), "ads_failed", "ADS session").json()["session_id"]
                 publish(job)  # the console keeps the session for the conversation's next question
             check(job)
-            files = {ZONES_FILE: placed} if zones else {}  # a conversation without a zone has no zones file
-            files |= {ZONES_MD: build_zones_md(zones, tables, sources).encode("utf-8"), METADATA_MD: docs}
+            files = placed | {TABLES_MD: build_tables_md(tables).encode("utf-8"), METADATA_MD: docs}
             upload(job["session_id"], tables, files)
             job["ads_report"] = run_ads(job, job["session_id"], job["ads_query"])
             check(job)

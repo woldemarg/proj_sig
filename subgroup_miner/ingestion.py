@@ -29,7 +29,7 @@ from subgroup_miner.spatial import (
     parse_times,
     select_levels,
 )
-from subgroup_miner.spatial_plane import cell_column_names, cell_columns, point_cells, zone_places
+from subgroup_miner.spatial_plane import cell_column_names, cell_columns, drawn_zone_lists, point_cells
 
 SUPPORTED_EXTENSIONS = {".csv", ".tsv", ".txt", ".parquet"}
 
@@ -370,13 +370,10 @@ def read_rows(path: Path, where: str | None = None) -> pd.DataFrame:
     return filter_rows(frame, where) if where else frame
 
 
-ROW_ID = "row_id"  # a row's position in its reading: what ``table_rows`` and ``zone_rows`` join on
-
-
 def _export_frame(path: Path, where: str | None, resolution: int) -> pd.DataFrame:
     """The rows both exports read; a file that already holds a column ``table_rows`` adds is refused."""
     frame = read_rows(path, where)
-    if taken := sorted({ROW_ID, *cell_column_names(resolution)} & set(frame.columns)):
+    if taken := sorted(set(cell_column_names(resolution)) & set(frame.columns)):
         raise IngestionError("invalid_options", f"the file already holds the column(s) {', '.join(taken)} the export adds")
     return frame
 
@@ -397,41 +394,34 @@ def within_window(lat: np.ndarray, lon: np.ndarray, times: pd.Series, window: tu
 def table_rows(
     path: Path, locator: str, where: str | None, window: tuple[str, str | None, str, str] | None, resolution: int
 ) -> tuple[bytes, dict[str, Any]]:
-    """A stored file's rows as CSV, each with its ``row_id`` first and its cell columns last (``cell_columns``), and what
-    was added. Read as the upload's levels read it (pandas' reading: a code with leading zeros that parsed as a number
+    """A stored file's rows as CSV with their cell columns last (``cell_columns``), and what was added. Read as the upload's levels read it (pandas' reading: a code with leading zeros that parsed as a number
     comes back as that number); a file that already holds one of the added columns is refused. ``window``: a span-aligned
     layer's, its events outside the span without a cell."""
     frame = _export_frame(path, where, resolution)
     lat, lon = _export_points(frame, locator, window)
     out = frame.assign(**cell_columns(lat, lon, resolution))
-    out.insert(0, ROW_ID, np.arange(len(out)))
-    return out.to_csv(index=False).encode("utf-8"), {"total": len(out), "resolution": resolution, "columns": [ROW_ID, *cell_column_names(resolution)]}
+    return out.to_csv(index=False).encode("utf-8"), {"total": len(out), "resolution": resolution, "columns": cell_column_names(resolution)}
 
 
-def zone_rows(
+def zone_counts(
     path: Path,
     locator: str,
     where: str | None,
     window: tuple[str, str | None, str, str] | None,
     resolution: int,
     zones: list[tuple[str, dict[str, Any]]],
-) -> tuple[bytes, dict[str, Any]]:
-    """Which rows of a stored file each drawn zone holds: CSV ``zone_id,row_id,aoi_zone`` of its ``inside`` and
-    ``adjacent`` rows (``zone_places``; a row not listed is ``far``, or ``unlocated`` when its cell is empty), ``row_id`` as
-    ``table_rows`` numbers them; and per zone its rows per place and its cell count at ``resolution``; ``total`` and
-    ``columns`` are ``table_rows``'s."""
+) -> dict[str, Any]:
+    """How many rows of a stored file each drawn zone holds at ``resolution``, by cell (``drawn_zone_lists``: a row is in a
+    zone when its cell is listed for it): per zone ``{cells, rows}``; ``unlocated`` the rows without a cell, in no zone;
+    ``total`` and ``columns`` are ``table_rows``'s."""
     frame = _export_frame(path, where, resolution)
-    lat, lon = _export_points(frame, locator, window)
-    cell = point_cells(lat, lon, resolution)
-    parts, counts = [], {}
-    for zone_id, polygon in zones:
-        place, cells = zone_places(lat, lon, cell, resolution, polygon)
-        near = np.flatnonzero(np.isin(place, ["inside", "adjacent"]))
-        parts.append(pd.DataFrame({"zone_id": zone_id, ROW_ID: near, "aoi_zone": place[near]}))
-        counts[zone_id] = {k: int((place == k).sum()) for k in ("inside", "adjacent", "far", "unlocated")} | {"zone_cells": cells}
-    table = {"total": len(frame), "resolution": resolution, "columns": [ROW_ID, *cell_column_names(resolution)]}
-    listed = pd.concat(parts) if parts else pd.DataFrame(columns=["zone_id", ROW_ID, "aoi_zone"])
-    return listed.to_csv(index=False).encode("utf-8"), table | {"zones": counts}
+    per_cell = pd.Series(point_cells(*_export_points(frame, locator, window), resolution), dtype=object).value_counts()
+    counts = {
+        zone_id: {"cells": len(cells), "rows": int(per_cell.reindex(list(cells)).sum())}
+        for zone_id, cells in drawn_zone_lists(zones, resolution).items()
+    }
+    table = {"total": len(frame), "resolution": resolution, "columns": cell_column_names(resolution)}
+    return table | {"unlocated": int(per_cell.get("", 0)), "zones": counts}
 
 
 def read_times(frame: pd.DataFrame, column: str, tz: str | None = None) -> pd.Series:

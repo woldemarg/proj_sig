@@ -35,7 +35,7 @@ from attractor_topology.ontology import LatentOntology
 from graph_query_engine.graph import DualGraph, LatentFrame
 from graph_query_engine.question import build_catalog
 from graph_query_engine.search import CommittedState, SearchResult, empty_payload, search
-from insight_contracts import EvidencePayload, Insight, Rejection
+from insight_contracts import EvidencePayload, Insight, Rejection, ZonePlace
 from insight_graph_service.core import geo_views, uploads, verify
 from insight_graph_service.core.batch import admit_insights, annotate_batch, batch_metrics, check_time, pattern_records, series_times
 from insight_graph_service.core.errors import PipelineError
@@ -61,8 +61,8 @@ from subgroup_miner.ingestion import (
     resolve_grid,
 )
 from subgroup_miner.selection import select_insights
-from subgroup_miner.spatial import sac_summary
-from subgroup_miner.spatial_plane import GeoDataset, TableDataset, derive_spatial
+from subgroup_miner.spatial import SpatialError, sac_summary
+from subgroup_miner.spatial_plane import GeoDataset, TableDataset, derive_spatial, drawn_zones
 
 log = logging.getLogger(__name__)
 
@@ -247,8 +247,19 @@ class Engine:
 
     def place_scores(
         self, state: CommittedState, cells: list[str] | None = None, geometry: dict[str, Any] | None = None, resolution: int | None = None
-    ) -> dict[str, float] | None:
+    ) -> dict[str, ZonePlace] | None:
         return geo_views.place_scores(self.ws, state.graph, cells, geometry, resolution)
+
+    @_healthy
+    def places(self, zones: list[tuple[str, dict[str, Any]]], pattern_ids: list[str]) -> dict[str, dict[str, ZonePlace]]:
+        """How each of ``pattern_ids`` lies in each drawn zone (id, GeoJSON), as a question with that zone reads it; a
+        pattern of a level the zone does not weigh is left out (``POST /api/geo/places``)."""
+        try:
+            zones = drawn_zones(zones)  # as the zone exports read them
+        except SpatialError as exc:
+            raise PipelineError("invalid_options", str(exc)) from exc
+        state, wanted = self.committed(), set(pattern_ids)
+        return {z: {pid: p for pid, p in (self.place_scores(state, geometry=g) or {}).items() if pid in wanted} for z, g in zones}
 
     def _load_frame(self, records: list[dict[str, Any]], vectors: np.ndarray, ontology: LatentOntology) -> LatentFrame:
         return LatentFrame(

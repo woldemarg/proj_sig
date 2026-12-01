@@ -1,5 +1,8 @@
-"""The texts of an ADS task: the zone's insights as established facts, the tables' roles and columns, the guidance, the
-column dictionary ADS reads as domain knowledge and the final report's methodology. Pure functions, no I/O."""
+"""The texts of an ADS task: the task (the zone's insights as established facts, the rules a figure follows, the guidance),
+the dictionary of the tables and the uploader's column documents (what ADS reads as domain knowledge), and the final
+report's methodology. Each fact once. The task carries what an answer depends on: ADS never trims it and every node
+of it reads it, while a document can be trimmed or refused and its synthesis never sees one. The dictionary says what
+each file is. Pure functions, no I/O."""
 
 from __future__ import annotations
 
@@ -9,21 +12,33 @@ from typing import Any
 
 MAX_INSIGHTS = 10  # the graph's evidence holds about ten; a question about several zones shares them
 MIN_ZONE_INSIGHTS = 3  # a zone's share of them, however many zones the question names
-ZONES_FILE = "zones.csv"  # which rows each zone of the conversation holds, by table and row_id
-ZONES_MD = "zones.md"  # ADS's domain knowledge: the tables and the zones
+ZONE_CELLS_FILE = "zone_cells.csv"  # every cell of each zone of the conversation, with rows or without; sent when the question asks a zone
+TABLES_MD = "tables.md"  # ADS's domain knowledge: what each table is
 METADATA_MD = "metadata.md"  # ADS's domain knowledge: the tables' columns as their uploader's documents describe them
 CRED_RANK = {1: 0, 2: 1, 6: 2, 5: 3}  # credibility, best first: confirmed, unconfirmed, no other source, contradicted
+FIT_RANK = {"inside": 0, "concentrated": 1, "map-wide": 2, None: 3, "few": 4, "elsewhere": 5}  # None: a level the zone does not weigh
+ZONE_OWN = ("inside", "concentrated")  # the fits that make an insight the zone's own: insight_contracts.ZONE_OWN, copied (no import)
 
 SIG_TERMS = (
     "points = events in the cell; share_<column>_<value> = share of the cell's events with that value; count_<column>_<value> = "
-    "their number; <column>_mode = the cell's most frequent value; neighbours_<counter>_band q1…q4 = quartile of the counter summed over the six "
+    "their number; <column>_mode = the cell's most frequent value; <column>_median = the median of the cell's events; <time>_late_share "
+    "(read 'timestamp late share') = share of the cell's events in the second half of the data's period, not a time of day; "
+    "<time>_active_days = number of different days with events in the cell; neighbours_<counter>_band q1…q4 = quartile of the counter summed over the six "
     "neighbours; lisa_points = local Moran class of event counts (hot spot, cold spot, high outlier, low outlier, no cluster); "
     "context_<layer>_band = none nearby, or the quantile of context points in the cell; shift = the subgroup's median against the map's median "
     "in robust sd"
 )
 
 # What an insight is and how to read it, ahead of the user's question (the query is the part ADS never trims)
-IN_ZONE = "- `in zone` says, for each zone of the question it was found for, whether those cells overlap that zone.\n"
+IN_ZONE = (
+    "- The line after the id says, for each zone of the question, how the insight lies in it over its located events: `inside` (almost wholly "
+    "in the zone, and rarer than the map outside it), `concentrated` (partly in it, but at least 1.5 times denser there than on the whole map, "
+    "beyond chance), `map-wide` (in the zone at about the map's rate: it holds there as everywhere and is no trait of the zone), `few` (too "
+    "few of its events in the zone to tell), `elsewhere` (rarer in the zone than on the map: it describes other places) or `outside`; then "
+    "the share of its events in the zone, the share of the zone's events it holds, and its rate there against the map's (x1 = as on the whole "
+    "map). `place not measured`: an insight of a table level the map does not place. Zones may overlap: an insight in several overlapping "
+    "zones may lie in their common part only.\n"
+)
 INSIGHT_PRIMER = f"""Read this first: established insights about this dataset.
 
 Before this task a separate statistical system (SIG) mined these very tables and validated what it found (bootstrap stability and a multiple-testing correction). Each insight O# below is a result already computed and validated for this dataset, not a suggestion.
@@ -42,30 +57,33 @@ Rules for the insights:
 """
 
 
-def build_guidance(zoned: bool) -> str:
-    """The task's closing guidance; its zone sentences only when the question asks about zones."""
+def build_guidance(zoned: bool, layered: bool) -> str:
+    """The task's closing guidance; its zone sentences only when the question asks about zones, its layer rule only with a
+    context layer."""
     return (
         "\n\nGuidance:\n- Answer the question with your own computations on the tables."
-        + (
-            " Where the question points to it, compare inside vs adjacent vs far at the same level (rows per cell for counts, shares for categories)."
-            if zoned
-            else ""
-        )
         + "\n- The insights are computed: quote those that bear on the question by id with their numbers, and add what they do not state "
         f"(dates, counts{' in the zone' if zoned else ''}, breakdowns).\n"
         "- End the report with one section 'Established insights'. List only the insights that bear on the question (their condition or "
-        f"metric is what the question asks about){', the ones in a zone first. For each give its id and the zones it is in' if zoned else '. For each give its id'}, "
+        f"metric is what the question asks about){', the ones inside or concentrated in a zone first. For each give its id and how it lies in each zone' if zoned else '. For each give its id'}, "
         "copy its 'established' lines word for word (a median pair reads 'median a vs b overall'; sd is the unit of the shift, not of a "
         "median), and add one sentence on what it adds to your own figures. When no insight bears on the question, say so in one sentence."
         + (
-            " An insight with 'no' for a zone describes other places than that zone: say so, never present it as a fact about that zone."
+            " An insight map-wide in a zone holds there as everywhere: say so, never present it as a trait of that zone; one elsewhere or outside"
+            " a zone describes other places than that zone. An insight inside or concentrated in several zones is what they share; one in a"
+            " single zone sets it apart."
             if zoned
             else ""
         )
-        + f"\n- Report figures for groups of cells ({'inside, adjacent, far; ' if zoned else ''}with and without layer points), not tables of raw cell ids."
+        + f"\n- Report figures for groups of cells{_groups(zoned, layered)}, not tables of raw cell ids"
+        + ("; never sum a layer's count over event rows." if layered else ".")
         + (" A question about several zones gives each zone's figures side by side." if zoned else "")
-        + "\n- Describe differences as shifts and ratios, not causes; proximity is not causation."
     )
+
+
+def _groups(zoned: bool, layered: bool) -> str:
+    named = [*(["the zones"] if zoned else []), *(["with and without layer points"] if layered else [])]
+    return f" ({'; '.join(named)})" if named else ""
 
 
 # What the graph's own words mean, for the final report
@@ -85,6 +103,9 @@ SIG_GLOSSARY = """## Словник термінів графа інсайтів
   - `low outlier`: тиха комірка серед жвавих сусідів.
   - `no cluster`: комірка не входить ні в жваве, ні в тихе скупчення. Це звичайне місце без вираженого скупчення, а не відсутність подій.
 - `context_<шар>_band`: скільки точок контекстного шару в самій комірці. `none nearby` означає жодної, `q1…q4` чверті серед комірок, де вони є.
+- `<колонка часу>_late_share` (у тексті `timestamp late share`): частка подій комірки в другій половині періоду даних. Це не час доби і не ніч.
+- `<колонка часу>_active_days`: скільки різних днів у комірці були події. `<колонка>_median`: медіана колонки серед подій комірки.
+- Як інсайт лежить у зоні (рядок після його id). Код класу в звіті заміни українською назвою: `inside` → «у виділеній зоні» (майже всі його події в зоні); `concentrated` → «густіше у виділеній зоні» (щонайменше в 1,5 раза частіше, ніж за часткою зони на мапі, і не випадково); `map-wide` → «як по всій мапі» (у зоні так само часто, як скрізь: не особливість зони); `few` → «замало подій у зоні» (замало, щоб судити); `elsewhere` → «переважно в інших місцях»; `outside` → «поза виділеною зоною». Числа: частка подій інсайту в зоні, частка подій зони, що припадає на інсайт, і частота в зоні проти мапи, яку пиши множником: «×0,8 від мапи» (×1 означає як на всій мапі), а не «у 0,8 раза менше».
 - Зсув `<метрика>: mild|moderate|strong|extreme increase|decrease, ±z sd (median a vs b overall)`: медіана метрики в комірках підгрупи (a) проти медіани всієї мапи (b). `sd` є робастним стандартним відхиленням, тобто різницею медіан, поділеною на MAD. Слова сили: mild означає слабкий, moderate помірний, strong сильний, extreme надзвичайно сильний.
 - `bootstrap stability`: частка повторних вибірок, у яких підгрупа відтворюється; 1.0 означає завжди.
 - `adjusted p`: p-значення після поправки на множинні порівняння; що менше, то менш імовірно, що знахідка випадкова.
@@ -94,34 +115,26 @@ SIG_GLOSSARY = """## Словник термінів графа інсайтів
 """
 
 
-def df_name(file: str) -> str:
-    """The name ADS gives a file's table in its kernel: ``df_`` and the file's lower-case stem, non-word runs as ``_``."""
-    return "df_" + (re.sub(r"\W+", "_", PurePath(file).stem.lower()).strip("_") or "dataset")
-
-
 def name_tables(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The picked datasets, the first the base table and the rest its context layers, each with the file it goes to ADS
-    as: its name, its dataset and the base table's resolution, one file per session whatever the zones; and its ``df``. A
+    as: its name, its dataset and the base table's resolution, one file per session whatever the zones. A
     layer shares its run's dataset: its whole name and ``layer`` keep its file apart from the table's and the other layers'."""
     resolution = tables[0]["resolution"]
     out = []
     for t in tables:
         stem = re.sub(r"[^a-z0-9]+", "_", PurePath(t["filename"]).stem.lower()).strip("_")[: 64 if t.get("layer") else 24] or "table"
         file = f"{stem}_{re.sub(r'[^a-z0-9]+', '', t['dataset_id'].lower())}{'_layer' if t.get('layer') else ''}_r{resolution}.csv"
-        out.append(t | {"file": file, "df": df_name(file), "cells_at": resolution})
+        out.append(t | {"file": file, "cells_at": resolution})
     return out
 
 
 def select_findings(qa: dict[str, Any]) -> list[dict[str, Any]]:
-    """The answer's evidence items for the task: the ones the zone weighed as inside (place > 0) first, the most
-    credible first, then the ones outside it the answer also tells; at most MAX_INSIGHTS, in the graph's own words. An
-    item folded into another (the same finding at another level of its upload) is told by its host alone, as the
-    graph's own prompt tells it."""
+    """The answer's evidence items for the task, the most credible first, in the graph's own words. An item folded into
+    another (the same finding at another level of its upload) is told by its host alone, as the graph's own prompt tells it."""
     evidence = (qa.get("view") or {}).get("evidence") or {}
-    area = evidence.get("area") or {}
     source = {p["key"]: p for p in evidence.get("provenance") or []}
     shown = [it for it in evidence.get("items", []) if not it.get("folded_into")]
-    items = sorted(shown, key=lambda it: (-((area.get(it["key"]) or 0) > 0), CRED_RANK.get(it.get("credibility"), 9)))
+    items = sorted(shown, key=lambda it: CRED_RANK.get(it.get("credibility"), 9))
 
     def level(it: dict[str, Any]) -> str:
         resolution = ((it.get("provenance") or {}).get("spatial") or {}).get("resolution")
@@ -129,31 +142,37 @@ def select_findings(qa: dict[str, Any]) -> list[dict[str, Any]]:
 
     return [
         {
-            "key": it["key"],
             "pattern_id": it["pattern_id"],
             "dataset_id": (it.get("provenance") or {}).get("dataset_id") or (source.get(it["key"]) or {}).get("dataset_id", ""),
             "level": level(it),
             "filename": (source.get(it["key"]) or {}).get("filename", ""),
-            "inside": (area.get(it["key"]) or 0) > 0,
+            "credibility": it.get("credibility"),
             "layer": next((c for c in it.get("scope") or [] if c.startswith("context_")), ""),  # a cross-layer condition
-            "headline": it.get("headline", ""),
             "scope": it.get("scope_text", ""),
             "shift": it.get("shift_text") or [],
             "validation": it.get("validation", ""),
             "trust": it.get("trust", ""),
         }
-        for it in items[:MAX_INSIGHTS]
+        for it in items
     ]
 
 
-def merge_findings(by_zone: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """The findings of every zone of the question, each once, with ``zones`` (zone id -> inside it) for the zones whose
-    evidence holds it; each zone brings its first ``MAX_INSIGHTS / zones`` (at least ``MIN_ZONE_INSIGHTS``), zone by zone."""
+def merge_findings(by_zone: dict[str, list[dict[str, Any]]], places: dict[str, dict[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The findings of every zone of the question, each once, with ``places`` (zone -> how it lies there, None where the
+    zone does not weigh its level) for every asked zone; each zone brings its first ``MAX_INSIGHTS / zones`` (at least
+    ``MIN_ZONE_INSIGHTS``) by fit, then lift, then credibility, zone by zone, none outside it."""
     share = max(MIN_ZONE_INSIGHTS, MAX_INSIGHTS // max(len(by_zone), 1))
     merged: dict[str, dict[str, Any]] = {}
     for zone, findings in by_zone.items():
-        for it in findings[:share]:
-            merged.setdefault(it["key"], {k: v for k, v in it.items() if k != "inside"} | {"zones": {}})["zones"][zone] = it["inside"]
+        here = places.get(zone) or {}
+
+        def rank(it: dict[str, Any]) -> tuple[int, float, int]:
+            p = here.get(it["pattern_id"]) or {}
+            return FIT_RANK.get(p.get("fit"), len(FIT_RANK)), -p.get("lift", 0.0), CRED_RANK.get(it["credibility"], 9)
+
+        kept = [it for it in findings if (here.get(it["pattern_id"]) or {}).get("fit") != "outside"]  # another zone brings its own
+        for it in sorted(kept, key=rank)[:share]:
+            merged.setdefault(it["pattern_id"], it | {"places": {z: (places.get(z) or {}).get(it["pattern_id"]) for z in by_zone}})
     return list(merged.values())
 
 
@@ -165,13 +184,21 @@ def finding_files(findings: list[dict[str, Any]]) -> dict[str, list[str]]:
     return out
 
 
+def _place_text(p: dict[str, Any] | None) -> str:
+    if p is None:
+        return "place not measured"
+    if p["fit"] == "outside":
+        return "outside"
+    return f"{p['fit']} ({p['share']:.0%} of its events, {p['cover']:.0%} of the zone's events, x{p['ratio']:.1f} the map's rate)"
+
+
 def insight_blocks(findings: list[dict[str, Any]], base: dict[str, Any]) -> list[str]:
-    """One block per insight: the id and its place, the cell condition, each shift, its validation and its trust; an
-    insight of another dataset than the base table's says which: another level of its file, or another file."""
+    """One block per insight: the id and how it lies in each zone, the cell condition, each shift, its validation and
+    its trust; an insight of another dataset than the base table's says which: another level of its file, or another file."""
     out = []
     for n, it in enumerate(findings, 1):
-        place = ", ".join(f"{z} {'yes' if inside else 'no'}" for z, inside in it["zones"].items())
-        lines = [f"O{n} · in zone: {place}" if place else f"O{n}", f"  cells where: {it['scope'] or '—'}"]
+        place = "; ".join(f"{z}: {_place_text(p)}" for z, p in it["places"].items())
+        lines = [f"O{n} · {place}" if place else f"O{n}", f"  cells where: {it['scope'] or '—'}"]
         lines += [f"  established: {s}" for s in it["shift"]]
         lines += [f"  {k}: {it[k]}" for k in ("validation", "trust") if it.get(k)]
         if it.get("layer"):
@@ -184,8 +211,19 @@ def insight_blocks(findings: list[dict[str, Any]], base: dict[str, Any]) -> list
     return out
 
 
+def zones_summary(findings: list[dict[str, Any]]) -> str:
+    """Which insights several asked zones share, which set one zone apart and which are map-wide, by the O# ids."""
+    own = {n: [z for z, p in it["places"].items() if p and p["fit"] in ZONE_OWN] for n, it in enumerate(findings, 1)}
+    wide = [f"O{n}" for n, it in enumerate(findings, 1) if not own[n] and any(p and p["fit"] == "map-wide" for p in it["places"].values())]
+    parts = (
+        ("Shared (inside or concentrated in several zones)", [f"O{n} ({', '.join(zs)})" for n, zs in own.items() if len(zs) > 1]),
+        ("One zone only", [f"O{n} ({zs[0]})" for n, zs in own.items() if len(zs) == 1]),
+        ("Map-wide (as everywhere)", wide),
+    )
+    return "\n".join(f"{name}: {', '.join(ids) or 'none'}." for name, ids in parts)
+
+
 def _table_line(t: dict[str, Any]) -> str:
-    counted = f", {t['total']} rows" if "total" in t else ""
     part = f", only its rows where {t['where']}" if t.get("where") else ""  # a filtered reading of the file
     disk = {0: "per cell", 1: "per cell with its six neighbours"}.get(t.get("ring", 0), f"per cell with its {t.get('ring')} rings of neighbours")
     span = f", only its points within {t['window'][0]}..{t['window'][1]}" if t.get("window") else ""  # an aligned run's window
@@ -196,63 +234,37 @@ def _table_line(t: dict[str, Any]) -> str:
         else ""
     )
     layer = f"; the points SIG's condition context_{t['layer']}_band counts {disk}{span}{grid}" if t.get("layer") else ""
-    return f"{t['df']} ({t['file']}: {t['filename']}{part}{counted}{layer})"
-
-
-def _zone_counts(t: dict[str, Any], zones: list[str]) -> str:
-    return "; ".join(
-        f"{z}: inside={c['inside']}, adjacent={c['adjacent']}, far={c['far']}, no point={c.get('unlocated', 0)}, cells={c['zone_cells']}"
-        for z in zones
-        if (c := t["zones"].get(z))
-    )
+    return f"{t['file']} ({t['filename']}{part}{layer})"
 
 
 def build_query_parts(
     question: str, tables: list[dict[str, Any]], focus: list[str], zones: list[str], findings: list[dict[str, Any]] | None
 ) -> list[dict[str, str]]:
     """The ADS task, part by part, as the console shows it: the insight primer, the frame naming the question's zones,
-    the user's words, the tables with their geo columns, the zones file and its counts, the insights as computed results,
-    and the guidance. ``zones``: every zone of the conversation, ``focus`` the question's. The frame is English (ADS's own
-    prose is; Cyrillic costs its budgets more), the question stays verbatim. ``tables`` without counts and ``findings``
-    None are the preview before the ask. Joined, the parts are the query."""
-    base, layers = tables[0], tables[1:]
-    data = (
-        f"\n\nData and roles:\n- {_table_line(base)} is the main table, the subject of the analysis: one row is one event. Every count, "
-        "share and trend the question asks for is computed on its rows."
-    )
-    for t in layers:
-        data += f"\n- {_table_line(t)} is a context layer of the main table: one row is one point of another kind."
-    if layers:
-        data += (
-            "\nA context layer adds no events and no metrics of its own; it describes the places of the main table's events. The tables "
-            "share no key but the H3 cell ids: relate them by counting the layer's points per cell and joining on the cell id, then compare "
-            "the main table's per-cell figures between cells with and without layer points (never sum the layer's count over event rows), "
-            "and tell the result from the main table's side (the layer is the setting, not the result)."
-        )
+    the user's words, the rules a figure follows (how the time column reads; what the zones' file holds and when a row
+    is in a zone), the insights as computed results, and the guidance. What each table is it leaves to the dictionary
+    (``build_tables_md``). ``zones``: every zone of the conversation, ``focus`` the question's; with none asked the task
+    is the whole map's and says nothing of a zone. The frame is English (ADS's own prose is; Cyrillic costs its budgets
+    more), the question stays verbatim. ``findings`` None is the preview before the ask. Joined, the parts are the
+    query."""
+    base = tables[0]
+    rules = []
     if base.get("time"):
-        data += (
-            f"\n- Time: {base['time']} in {base['df']} is the event's timestamp; for figures per day, week or month group by its calendar "
+        rules.append(
+            f"- Time: {base['time']} in {base['file']} is the event's timestamp; for figures per day, week or month group by its calendar "
             "date, never by the raw value. A period the question names bounds every figure to the rows whose timestamp falls in it."
         )
-    cells = ", ".join(c for c in base.get("columns") or [] if c.startswith("h3_r")) or f"h3_r{base['cells_at']} and its parents"
-    data += (
-        f"\nGeo columns: row_id numbers a table's rows; {cells} are H3 cell ids (strings) in every table; a coarser id is the parent of "
-        "the finer one; group by them, never edit them."
-    )
-    if zones:
-        data += _zones_text(base, tables)
-    if others := [z for z in zones if z not in focus]:
-        data += f"\nThe conversation's other zones ({', '.join(others)}) are in df_zones too, for questions that name them."
-    if "zones" in base and focus:
-        data += f"\nZone counts (main table rows): {_zone_counts(base, focus)}."
+    if focus:
+        rules.append(_zones_text(base, zones))
+    data = [{"kind": "data", "text": "\n\nHow the data reads:\n" + "\n".join(rules)}] if rules else []
     if findings is None:
         blocks = "(after the ask)"
     else:
         blocks = "\n\n".join(insight_blocks(findings, base)) or f"SIG has no insights for {'these zones' if focus else 'this question'}."
-    if not focus and zones:  # the conversation's zones stay in df_zones: a question may still name one
-        frame = "No zone is ticked for this question: analyse the whole map (every row of the tables), unless the question names a zone of df_zones: "
-    elif not focus:
-        frame = "Analyse the whole map (every row of the tables; no zone is drawn, so there is no inside, adjacent or far): "
+        if findings and len(focus) > 1:
+            blocks = zones_summary(findings) + "\n\n" + blocks
+    if not focus:
+        frame = "Analyse the whole map (every row of the tables): "
     elif len(focus) == 1:
         frame = f"Analyse the area of interest (AOI) {focus[0]}: "
     else:
@@ -261,25 +273,21 @@ def build_query_parts(
         {"kind": "primer", "text": INSIGHT_PRIMER.format(in_zone=IN_ZONE if focus else "")},
         {"kind": "frame", "text": frame},
         {"kind": "user", "text": question},
-        {"kind": "data", "text": data},
+        *data,
         {"kind": "insights", "text": "\n\nEstablished insights (computed and validated; do not recompute):\n" + blocks},
-        {"kind": "guidance", "text": build_guidance(bool(focus))},
+        {"kind": "guidance", "text": build_guidance(bool(focus), len(tables) > 1)},
     ]
 
 
-def _zones_text(base: dict[str, Any], tables: list[dict[str, Any]]) -> str:
-    """How the zones file places the tables' rows, and how to join it."""
+def _zones_text(base: dict[str, Any], zones: list[str]) -> str:
+    """What the zones' file holds and what it means for a row to be in a zone: the file, no method."""
+    cell = f"h3_r{base['cells_at']}"
     return (
-        f"\nZones: df_zones ({ZONES_FILE}) lists, for every zone of this conversation, the rows it holds: zone_id, table (a table's file "
-        "name), row_id, aoi_zone = inside (the point lies inside the zone's polygon) | adjacent (outside it, in the zone's cells or their "
-        f"ring-1 neighbours). A row with an empty h3_r{base['cells_at']} (NaN once pandas reads the CSV) has no point: it is in no zone "
-        "and in no comparison group. Any other row not listed for a zone is far from it. To read a table against zone Z, drop its "
-        f"rows without a point (h3_r{base['cells_at']} NaN or empty) before anything else, take the "
-        "df_zones rows with zone_id == Z and table == the table's file, left-join them to the table on row_id and fill a missing "
-        "aoi_zone with 'far'. df_zones lists this question's tables only "
-        f"({', '.join(t['file'] for t in tables)}); a table an earlier question sent is not placed in the zones. "
-        "Zones may overlap: a row can be in several. A point in the same cell as a zone is not inside it. A zone's own figures are its "
-        "inside rows only; adjacent and far rows are comparison groups, never part of the zone's own figures."
+        f"- {ZONE_CELLS_FILE} lists the cells of every zone of this conversation ({', '.join(zones)}; drawn by the user, one may be gone "
+        f"from the map by now), one row per cell: zone_id, {cell}; a cell without rows is listed too. A row of this question's tables is in "
+        f"a zone when its {cell} is listed for that zone; a row with an empty {cell} has no cell and is in no zone. Zones may overlap: a "
+        "cell can be listed for several. The zones are areas of the map, not its bounds: the map is every row of the tables, in a zone or "
+        "in none."
     )
 
 
@@ -290,39 +298,18 @@ def _zone_span(polygon: dict[str, Any]) -> tuple[int, str, str]:
     return len(ring) - 1, f"{min(lons):.4f}…{max(lons):.4f}", f"{min(lats):.4f}…{max(lats):.4f}"
 
 
-def build_zones_md(zones: dict[str, dict[str, Any]], tables: list[dict[str, Any]], files: dict[str, list[str]]) -> str:
-    """ADS's domain knowledge for the conversation: a short English dictionary of the tables, the zones and the columns,
-    declarative. ADS's guardrail reads every uploaded .md and its grounder keeps little of them, so nothing that belongs
-    in the task (the question, the insights, the guidance) goes here."""
-    sources = "; ".join(f"{name}: {', '.join(keys)}" for name, keys in files.items()) or "none in this answer"
-    return "\n".join(
-        [
-            "# Tables, zones and columns",
-            *(
-                f"- Zone {z}: a polygon drawn in this conversation (it may be gone from the map), {v} vertices, lon {lo}, lat {la}."
-                for z, p in zones.items()
-                for v, lo, la in [_zone_span(p)]
-            ),
-            *(
-                f"- {t['file']} ({t['filename']}): {'the main table, one row = one event' if n == 0 else 'a context layer, one row = one point'}; "
-                f"{t['total']} rows; SIG analysed this table at H3 resolution {t['dataset_resolution']}."
-                for n, t in enumerate(tables)
-            ),
-            *(
-                [
-                    "- row_id: a row's number in its table, the key df_zones joins on.",
-                    f"- {ZONES_FILE}: zone_id, table, row_id, aoi_zone; aoi_zone inside (the point lies inside the polygon, point-in-polygon, its "
-                    "edges straight in degrees) | adjacent (outside the polygon, in a zone cell or one of its six neighbours); a row with a point "
-                    f"not listed is far, a row without one (an empty h3 cell, NaN in pandas) is in no group, never far. It lists the tables {', '.join(t['file'] for t in tables)} only.",
-                ]
-                if zones
-                else ["- No zone is drawn in this conversation: the questions are about the whole map."]
-            ),
-            "- SIG's cells: one row of SIG's table = one cell with its events; shares and medians per cell exist for cells with enough events.",
-            f"- SIG's terms: {SIG_TERMS}; credibility 1 confirmed by another source, 2 not confirmed, 5 contradicted, 6 no other source.",
-            f"- SIG's findings come from: {sources}. The graph holds other datasets too; a finding from another file is context, not a fact about the base layer.",
-        ]
-    )
+def build_tables_md(tables: list[dict[str, Any]]) -> str:
+    """The dictionary ADS reads as domain knowledge: what each table is (the main table, a context layer with its filter and
+    the insights' condition it stands for) and what a context layer is to the main table. Facts only the caller knows,
+    each once. What the engine shows by itself is not here: its profile's row counts, columns and cell levels, and that
+    tables join on their cell columns (its join matrix says so). Neither is what an answer depends on: the task carries
+    that (``build_query_parts``)."""
+    base, layers = tables[0], tables[1:]
+    lines = ["# Tables", f"- {_table_line(base)}: the main table, the subject of the analysis; one row is one event."]
+    lines += [f"- {_table_line(t)}: a context layer of the main table; one row is one point of another kind." for t in layers]
+    if layers:
+        lines.append("- A context layer adds no events and no metrics of its own; it describes the places of the main table's events.")
+    return "\n".join(lines) + "\n"
 
 
 def build_metadata_md(tables: list[dict[str, Any]], docs: dict[str, dict[str, Any]]) -> str:
@@ -347,7 +334,7 @@ def build_metadata_md(tables: list[dict[str, Any]], docs: dict[str, dict[str, An
 
 def build_domain_md(zones: dict[str, dict[str, Any]], focus: list[str], tables: list[dict[str, Any]], files: dict[str, list[str]]) -> str:
     """The final prompt's domain knowledge, in the report's language: how the question's zones were applied to the data
-    (their cells counted as the base table's rows were read against them), where the findings come from, and the glossary."""
+    (a row in a zone by its cell), where the findings come from, and the glossary."""
     base, res = tables[0]["filename"], tables[0]["cells_at"]
     by_file = [
         f"- {name}: {', '.join(keys)}, "
@@ -362,22 +349,12 @@ def build_domain_md(zones: dict[str, dict[str, Any]], focus: list[str], tables: 
         *by_file,
         "",
     ]
-    membership = (
-        "Належність точки до зони обчислено детерміновано (point-in-polygon), без моделі: inside у полігоні, adjacent поза ним у "
-        f"комірках зони рівня H3 {res} базового шару{{cells}} чи їх шести сусідах, far решта; рядки без координат не належать жодній групі."
-    )
     if not focus:
-        scope = (
-            f"- Жодну зону не позначено: питання стосується всіх рядків таблиць, якщо воно не називає зону розмови ({', '.join(zones)}). "
-            + membership.format(cells="")
-            if zones
-            else "- Зону не задано: питання стосується всіх рядків таблиць."
-        )
         return "\n".join(
             [
                 "# Уся мапа: методика",
                 "",
-                scope,
+                "- Зону не задано: питання стосується всіх рядків таблиць.",
                 "- Питання передано в SIG без зони. Ретривер SIG знайшов у графі знахідки, що стосуються питання, по всій мапі; ADS отримав їх "
                 "як встановлені факти.",
                 "",
@@ -388,7 +365,7 @@ def build_domain_md(zones: dict[str, dict[str, Any]], focus: list[str], tables: 
     zone_lines = []
     for z in focus:
         vertices, lons, lats = _zone_span(zones[z])
-        counts = "; ".join(f"{t['filename']}: {t['zones'][z]['inside']} з {t['total']} рядків у зоні" for t in tables)
+        counts = "; ".join(f"{t['filename']}: {t['zones'][z]['rows']} з {t['total']} рядків у зоні" for t in tables)
         zone_lines.append(f"- Зона {z}: полігон на мапі, {vertices} вершин, довгота {lons}, широта {lats}; {counts}.")
     return "\n".join(
         [
@@ -396,10 +373,14 @@ def build_domain_md(zones: dict[str, dict[str, Any]], focus: list[str], tables: 
             "",
             "- Зони задав користувач як полігони на мапі.",
             *zone_lines,
-            "- " + membership.format(cells=f" ({', '.join(f'{z} {tables[0]["zones"][z]["zone_cells"]}' for z in focus)})"),
+            f"- Належність рядка до зони визначено детерміновано, без моделі: рядок у зоні, коли його комірка H3 рівня {res} є серед комірок "
+            "зони, тобто комірок, чиї центри лежать у намальованому полігоні, а для полігона, меншого за комірку, комірок під його "
+            f"вершинами (комірок у зоні: {', '.join(f'{z} {tables[0]["zones"][z]["cells"]}' for z in focus)}); рядки без координат не "
+            "належать жодній зоні. Сітка бере комірки цілком, тож зону з кількох комірок вона окреслює грубо.",
             "- Кожну зону передано в SIG як цей полігон разом із питанням користувача (або без нього, якщо відповідь із питанням не мала "
-            "знахідок у зоні). Граф прочитав її як комірки H3 свого найдрібнішого гео-рівня, чиї центри лежать у полігоні, тож на межі "
-            "зони його комірки можуть не збігатися з точками таблиць. Від цих комірок ретривер SIG увійшов у граф, обійшов його і зібрав "
+            "знахідок у зоні). Граф прочитав її за тим самим правилом, як комірки H3 свого найдрібнішого гео-рівня, чиї центри лежать у "
+            f"полігоні; коли цей рівень інший, ніж рівень {res} таблиць, межа зони у знахідках і в таблицях може різнитися. Від цих комірок ретривер SIG увійшов у граф, "
+            "обійшов його і зібрав "
             "знахідки в зоні та пов'язані з ними; ADS отримав їх як встановлені факти.",
             "",
             *(sources if by_file else []),

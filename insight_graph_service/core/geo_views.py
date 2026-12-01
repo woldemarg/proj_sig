@@ -22,28 +22,31 @@ import numpy as np
 
 from graph_query_engine.graph import DualGraph, declared_words, insight_reading, primary_anchor, theme_glossary
 from graph_query_engine.vertical import affinity, restating, scale_chain, scale_label
-from insight_contracts import Insight, PhenomenonThresholds, dataset_node_id, region_node_id, wording
+from insight_contracts import Insight, PhenomenonThresholds, ZonePlace, dataset_node_id, region_node_id, wording
 from insight_graph_service.core.errors import PipelineError
 from insight_graph_service.core.geosparql import build_turtle
 from insight_graph_service.core.uploads import context_files, hidden_datasets, point_columns, same_points, upload_id
 from insight_graph_service.core.workspace import Workspace
 from subgroup_miner.config import MinerConfig
 from subgroup_miner.context import points_near
-from subgroup_miner.ingestion import IngestionError, read_context, table_rows, zone_rows
+from subgroup_miner.ingestion import IngestionError, read_context, table_rows, zone_counts
 from subgroup_miner.spatial import SpatialError, compactness
 from subgroup_miner.spatial_plane import (
+    ZoneTooLarge,
     cell_boundary,
     cell_centres,
+    cell_column_names,
+    drawn_zone_lists,
     event_regions,
     footprint,
     geometry_to_cells,
     link_min_events,
     parse_zone,
+    points_in_zone,
     region_features,
-    zone_overlap,
+    smoothed_lift,
+    zone_measures,
 )
-
-WINDOW_LIFT_PRIOR = 30  # pseudo-events added to an insight's events in a region and to their expected count: ranking, not membership (docs/08 §8.7)
 
 
 def geo_datasets(ws: Workspace) -> list[dict[str, Any]]:
@@ -112,10 +115,11 @@ def geo_profile(loaded: Any, miner: MinerConfig) -> dict[str, Any]:
 
 def place_scores(
     ws: Workspace, graph: DualGraph, cells: list[str] | None, geometry: dict[str, Any] | None, resolution: int | None
-) -> dict[str, float] | None:
-    """Every geo pattern's overlap with a map zone (``zone_overlap``, docs/07_question_answering.md §7.2), over the geo
+) -> dict[str, ZonePlace] | None:
+    """How every geo pattern lies in a map zone (``zone_measures``, docs/07_question_answering.md §7.2), over the geo
     datasets of at most ``resolution`` (None: all), and every placed base pattern's by the cells holding its events on the geo level
-    that places it, of at most ``resolution`` too; ``geometry`` becomes the cells of the finest of them. None: no zone."""
+    that places it, of at most ``resolution`` too; ``geometry`` becomes the cells of the finest of them, or of the finest
+    level it fits in ``MAX_ZONE_CELLS``. None: no zone."""
     if cells is None and geometry is None:
         return None
     levels = sorted(
@@ -130,17 +134,27 @@ def place_scores(
     tables = sorted(t for t in placed if res_of[t[1]] is not None and (resolution is None or res_of[t[1]] <= resolution))
     try:
         finest = max([r for _, r in levels] + [res_of[by] for _, by in tables], default=0)
-        zone = parse_zone(cells) if cells is not None else geometry_to_cells(geometry or {}, finest)
+        zone = parse_zone(cells) if cells is not None else _zone_cells(geometry or {}, finest)
     except SpatialError as exc:
         raise PipelineError("invalid_options", str(exc)) from exc
     if not levels and not tables:
         return {}
     try:
-        scores = _zone_scores_cached(ws, zone, tuple(levels), tuple(tables))
+        read = _zone_scores_cached if len(zone) <= ZONE_CACHED_MAX_CELLS else _zone_scores  # the cache keeps its zones
+        scores = read(ws, zone, tuple(levels), tuple(tables))
     except FileNotFoundError:  # a dataset deleted while this was read: this answer only, never cached
         scores = _zone_scores(ws, zone, tuple(levels), tuple(tables), strict=False)
     kept = set().union(*(placed[t] for t in tables))
     return {pid: v for pid, v in scores.items() if pid in kept or graph.facts(pid).resolution is not None}
+
+
+def _zone_cells(geometry: dict[str, Any], finest: int) -> frozenset[str]:
+    """``geometry`` as the cells of ``finest``, or of the finest coarser level it fits in ``MAX_ZONE_CELLS``: a zone cell
+    coarser than a dataset counts every dataset cell whose centre it holds (``cells_inside``)."""
+    for res in range(finest, 0, -1):
+        with suppress(ZoneTooLarge):
+            return geometry_to_cells(geometry, res)
+    return geometry_to_cells(geometry, 0)  # 122 cells at most
 
 
 def _placed_by(graph: DualGraph) -> dict[tuple[str, str], set[str]]:
@@ -154,32 +168,26 @@ def _placed_by(graph: DualGraph) -> dict[tuple[str, str], set[str]]:
 
 def _zone_scores(
     ws: Workspace, zone: frozenset[str], levels: tuple[tuple[str, int], ...], tables: tuple[tuple[str, str], ...], strict: bool = True
-) -> dict[str, float]:
-    """``zone_overlap`` over the stored cells and extents of each geo dataset in ``levels``, and over each (table level,
-    geo level placing it) of ``tables`` by the cells holding the table's patterns' events on that level; ``strict``: a
+) -> dict[str, ZonePlace]:
+    """``zone_measures`` over the stored cells, points and extents of each geo dataset in ``levels``, and over each
+    (table level, geo level placing it) of ``tables`` by the table's patterns' events on that level; ``strict``: a
     missing file raises ``FileNotFoundError`` instead of leaving its patterns out."""
-    out: dict[str, float] = {}
-    for dataset_id, _ in levels:
-        geo, covers = ws.load_geo(dataset_id, ("cells",)), ws.load_covers(dataset_id)
+    out: dict[str, ZonePlace] = {}
+    for dataset_id, by in [(d, None) for d, _ in levels] + list(tables):
+        geo, covers = ws.load_geo(by or dataset_id, ("cells", "point_cell", "lonlat")), ws.load_covers(dataset_id)
         if geo is None or not covers:
             if strict:
                 raise FileNotFoundError(dataset_id)
             continue
-        out.update(zone_overlap(geo["cells"], covers, zone))
-    for table, placed_by in tables:
-        geo, covers = ws.load_geo(placed_by, ("cells", "point_cell")), ws.load_covers(table)
-        if geo is None or not covers:
-            if strict:
-                raise FileNotFoundError(table)
-            continue
-        prints = {pid: footprint(geo["point_cell"], rows, 1.0)[0] for pid, rows in covers.items()}  # a table's rows are the points
-        out.update(zone_overlap(geo["cells"], prints, zone))
+        in_zone = points_in_zone(geo["lonlat"], zone)
+        out.update(zone_measures(geo["cells"], geo["point_cell"], in_zone, covers, zone, by_points=by is not None))
     return out
 
 
 # cached on its arguments: a dataset id fixes its files (a READY id is never mined again, its duplicate is SKIPPED; one
 # uploaded again after its deletion is mined to the same files), and a commit that changes the datasets changes them
 _zone_scores_cached = functools.lru_cache(maxsize=64)(_zone_scores)
+ZONE_CACHED_MAX_CELLS = 50_000  # a larger zone is read anew each time, not kept as a cache key
 
 
 def _export_reading(
@@ -221,9 +229,9 @@ def _export_reading(
 
 
 def geo_table_rows(ws: Workspace, dataset_id: str, resolution: int | None = None, layer: str | None = None) -> tuple[bytes, dict[str, Any]]:
-    """A geo dataset's rows as CSV with a ``row_id`` and their cell columns of ``resolution`` (``ingestion.table_rows``),
+    """A geo dataset's rows as CSV with their cell columns of ``resolution`` (``ingestion.table_rows``),
     and what the reader must know of the table: what an analysis outside SIG reads; tables exported at one resolution share
-    their cell columns. It does not depend on a zone: ``geo_zone_rows`` places the rows."""
+    their cell columns. It does not depend on a zone: a zone is a cell list of its own (``geo_zone_cells``)."""
     table, reading, resolution = _export_reading(ws, dataset_id, resolution, layer)
     try:
         data, counts = table_rows(*reading, resolution)
@@ -232,20 +240,30 @@ def geo_table_rows(ws: Workspace, dataset_id: str, resolution: int | None = None
     return data, counts | table
 
 
-def geo_zone_rows(
+def geo_zone_counts(
     ws: Workspace, dataset_id: str, zones: list[tuple[str, dict[str, Any]]], resolution: int | None = None, layer: str | None = None
-) -> tuple[bytes, dict[str, Any]]:
-    """Which of a geo dataset's rows each drawn zone (id, GeoJSON Polygon) holds, by the ``row_id`` of ``geo_table_rows``
-    at the same ``resolution`` (``ingestion.zone_rows``), per zone its rows per place and its cells, and what
-    ``geo_table_rows`` tells of the table: a reader that holds the table already reads the zones alone."""
-    if len({z for z, _ in zones}) != len(zones):
-        raise PipelineError("invalid_options", "two zones share an id")
+) -> dict[str, Any]:
+    """How many of a geo dataset's rows each drawn zone (id, GeoJSON Polygon) holds at ``resolution``, by cell
+    (``ingestion.zone_counts``), and what ``geo_table_rows`` tells of the table: the counts a reader states beside the
+    zones' cell lists (``geo_zone_cells``)."""
     table, reading, resolution = _export_reading(ws, dataset_id, resolution, layer)
     try:
-        data, counts = zone_rows(*reading, resolution, zones)
+        return zone_counts(*reading, resolution, zones) | table
     except (SpatialError, IngestionError) as exc:
         raise PipelineError("invalid_options", str(exc)) from exc
-    return data, counts | table
+
+
+def geo_zone_cells(ws: Workspace, dataset_id: str, zones: list[tuple[str, dict[str, Any]]], resolution: int | None = None) -> bytes:
+    """The drawn zones as cell lists at ``resolution`` (``drawn_zone_lists``), with rows or without: CSV
+    ``zone_id,h3_r<resolution>``, each zone's cells under its id; every ``zone_id`` is a drawn zone. A row of a table
+    exported at that resolution is in a zone when its cell is listed for it: no row is stamped and no polygon goes out."""
+    _, _, resolution = _export_reading(ws, dataset_id, resolution)
+    try:
+        lists = drawn_zone_lists(zones, resolution)
+    except SpatialError as exc:
+        raise PipelineError("invalid_options", str(exc)) from exc
+    lines = [f"zone_id,{cell_column_names(resolution)[0]}", *(f"{zone_id},{c}" for zone_id, cells in lists.items() for c in sorted(cells))]
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def point_times(times: Any) -> np.ndarray | None:
@@ -582,7 +600,7 @@ def _region_sets(ws: Workspace, graph: DualGraph, dataset_id: str, hidden: froze
                 if graph.nodes[pid]["props"].get("geo") == "partial" or not mine:
                     continue
                 x = events[pid] = np.bincount(idx[p.events], weights=p.counts, minlength=len(ids))
-                lift = (x + WINDOW_LIFT_PRIOR) / (mine * here / total + WINDOW_LIFT_PRIOR)
+                lift = smoothed_lift(x, mine * here / total)
                 for r in np.flatnonzero((x >= link_min_events(mine)) & (lift >= 1)):
                     listed[r][pid] = float(lift[r])
                     own[r].add(pid)
@@ -870,10 +888,13 @@ class MapReads(NamedTuple):
     def table_rows(self, dataset_id: str, resolution: int | None = None, layer: str | None = None) -> tuple[bytes, dict[str, Any]]:
         return geo_table_rows(self.ws, dataset_id, resolution, layer)
 
-    def zone_rows(
+    def zone_counts(
         self, dataset_id: str, zones: list[tuple[str, dict[str, Any]]], resolution: int | None = None, layer: str | None = None
-    ) -> tuple[bytes, dict[str, Any]]:
-        return geo_zone_rows(self.ws, dataset_id, zones, resolution, layer)
+    ) -> dict[str, Any]:
+        return geo_zone_counts(self.ws, dataset_id, zones, resolution, layer)
+
+    def zone_cells(self, dataset_id: str, zones: list[tuple[str, dict[str, Any]]], resolution: int | None = None) -> bytes:
+        return geo_zone_cells(self.ws, dataset_id, zones, resolution)
 
     def overlay(self, dataset_id: str, datasets: tuple[str, ...] = ()) -> dict[str, Any]:
         return geo_overlay(self.ws, self.graph, dataset_id, self.thresholds, datasets)

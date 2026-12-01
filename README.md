@@ -57,7 +57,7 @@ question → parse + seeds → Pattern ─ACTIVATES→ Attractor ─RELATED_TO |
 
 ## Setup and run
 
-Python **3.12+** (the EDA script uses PEP 701 f-strings).
+Python **3.15** (`.python-version`, the images' Python).
 
 **Docker** (the service suite)
 ```powershell
@@ -71,7 +71,7 @@ The first start fills the `sig-models` volume. It copies a verified `./models/Qw
 
 **Host development**
 ```powershell
-uv sync --group cu130                                                               # .venv from uv.lock: every service's runtime + pytest, ruff, playwright; torch for CUDA 13.0 (--group cpu: the CPU build; a Mac: plain `uv sync`)
+uv sync --group cu132                                                               # .venv from uv.lock: every service's runtime + pytest, ruff, playwright; torch for CUDA 13.2 (--group cpu: the CPU build; a Mac: plain `uv sync`)
 .venv\Scripts\python.exe -m insight_graph_service.core.model_store                  # once: Qwen3-Embedding-0.6B into models/ (1.19 GB), verified
 .venv\Scripts\python.exe -m llm_model_broker                                         # the broker on :8080 (reads GEMMA_* from .env)
 .venv\Scripts\python.exe scripts\dev.py                                              # console + graph service + narrator on http://127.0.0.1:8765

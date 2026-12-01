@@ -220,3 +220,11 @@ def test_a_question_waits_for_one_chunk_of_a_batch_not_all_of_it(monkeypatch):
     assert max(sizes) == 16 and sum(sizes) == 161 and lengths == sorted(lengths, reverse=True)  # chunks of similar length
     assert np.allclose(emb.embed(texts[:3]), l2_normalize(np.array([[len(t), 1.0, 0.0] for t in texts[:3]])))
     assert np.allclose(query, l2_normalize(np.array([[len("Чому margin нижчий?"), 1.0, 0.0]])))
+
+
+def test_the_model_tests_share_one_xdist_worker(request: pytest.FixtureRequest) -> None:
+    """pytest.ini's loadgroup holds one copy of the model in memory: every model test carries the group in its node id."""
+    if not request.config.getvalue("loadgroup"):
+        pytest.skip("not under xdist --dist loadgroup")
+    ids = [item.nodeid for item in request.session.items if "model" in item.keywords]
+    assert all(i.endswith("@model") for i in ids), ids[:3]

@@ -88,7 +88,7 @@ services:
       context: .
       dockerfile: insight_graph_service/Dockerfile
       target: runtime
-      args: { TORCH: cpu }  # the CPU torch build; compose.gpu.yaml builds cu130
+      args: { TORCH: cpu }  # the CPU torch build; compose.gpu.yaml builds cu132
     image: ${SIG_IMAGE_NAMESPACE:-sig}/insight-graph:cpu
     env_file:  # the analysis tunables (it reads many; the narrator gets an allow-list)
       - path: .env

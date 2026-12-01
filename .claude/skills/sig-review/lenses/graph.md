@@ -1,63 +1,48 @@
 # Lens: graph navigation
 
-Report: `03-graph-navigation.md`. Apply the rules of `../SKILL.md`.
+Report: `03-graph.md`. Finding ids: `GRAPH-01`, `GRAPH-02`, … Apply `../SKILL.md` §3–§7. Do not invent a report format.
 
-Review the graph-navigation logic of the target: does the system model the links between nodes, the moves between them, path search and the rules for reaching the wanted nodes or results correctly? `docs/current_docs/06_graph_and_storage.md` and `docs/current_docs/07_question_answering.md` define the graph and its traversal grammar.
+## Ownership
 
-Establish the actual graph model first. Do not assume it is directed, weighted, acyclic, or even backed by a graph library. How a weight, a cosine or a lattice relation is computed is the `math` lens. Time relations are the `temporal` lens. Serialisation is the `data` lens. Whether the path is still intact after it leaves this code is the `system` lens. Here, check the move.
+**Mine**
 
-## What to check
+- Node and edge grammar, which moves are legal, reachability, and the path one in-memory traversal returns.
+- Inside that one algorithm, the path, the link type and the previous node the next move of the same walk needs.
 
-### 1. Graph semantics
+**Hand off** — one `Cross-domain dependency` line, status `NEEDS_CLARIFICATION`, then stop.
 
-- What do nodes and edges represent?
-- Are edge directions consistent?
-- Are the types, properties and constraints of the links right?
-- Do the actual moves match the graph's domain meaning?
-- Is a real link replaced by mere similarity or another indirect sign without justification?
+- How a weight, a cosine or a lattice relation is computed → `math`
+- Time relations → `temporal`
+- A path, a link type or a previous node handed to another function, another service, a structure, or a store, including later in the same file → `data`
+- The request that started the walk, or a result lost between services → `system`
+- Unused code → `cleanup`
 
-### 2. Navigation algorithm
+## Contract sources
 
-For the algorithms actually present:
+Read `../CONTEXT_MAP.md`, the `graph` rows, before this checklist. Those rows are requirements. If a file or chapter named there is absent, say so and apply only the invariants below.
 
-- choice of start nodes;
-- which moves are allowed;
-- node-visiting rules;
-- tracking of the path already walked;
-- termination conditions;
-- depth or step limits;
-- cycle handling;
-- behaviour on disconnected graphs;
-- choice among alternative paths;
-- the walk uses the cost the grammar names for that move (the formula of the cost is the `math` lens).
+## Verification checklist
 
-### 3. Reachability and completeness
+Apply every project invariant in the `graph` rows. Then apply the invariants below. Both are mandatory.
 
-Check that the algorithm can reach the nodes it must find and does not drop correct paths through wrong filters, traversal order or early termination.
+1. Nodes, edge directions, link types and constraints match the grammar. A real link is not replaced by similarity unless the grammar says so.
+2. The walk uses the start nodes, the legal moves, the visit rule, the depth limit, the cycle rule and the termination the grammar names. The cost it reads is the one named for that move. The formula of the cost is `math`.
+3. A declared heuristic is judged against its declared guarantee. Do not demand a full traversal where selective search is the design.
+4. Every edge of a result path exists, directions and move constraints hold, and path length is not used as weight or similarity. The same inputs give the same path when the grammar says the result is stable.
+5. Path context stays inside the one in-memory traversal that needs it. The moment that context is passed to another function, service, structure or database, the check stops and the hand-off is `data`.
 
-If the search is deliberately heuristic or bounded, judge it against its declared guarantees. Do not demand a full traversal where selective search is the design.
+## Exclusions
 
-### 4. Correct results
+- A wrong weight with a legal move.
+- A path that was correct in memory and wrong after it was stored or sent.
+- Replacing the algorithm because another implementation exists.
+- A grammar the chapters do not state. That is an uncertainty, not a confirmed defect.
 
-- Do all edges of a result path exist?
-- Are edge directions and move constraints respected?
-- Is path length mixed up with weight, similarity or another metric?
-- Are repeated nodes and edges handled correctly?
-- Is the result stable under the same conditions, if that is expected?
+## Required evidence
 
-### 5. What the next move needs
+When you fill **Evidence** and **Reproduction scenario** in the `SKILL.md` §6 template, include:
 
-If a later move in the same walk needs the path, the link type or the previous node, check that this walk still has it. A field lost in storage, or a result lost between services, is not this lens.
-
-## Expected result
-
-For each problem give a minimal graph or sequence of moves that shows the defect:
-
-- the start nodes and relevant edges;
-- the expected path or result;
-- the actual behaviour;
-- the condition or operation that causes the wrong result;
-- the smallest complete fix;
-- a regression test that tells correct from wrong behaviour.
-
-Do not recommend replacing the whole algorithm just because another implementation exists. Find the concrete cause first.
+- the start nodes and the edges that matter;
+- the path the grammar requires and the path the walk returns;
+- the move, filter, or stop that causes the difference;
+- whether the context was still inside the one in-memory walk.
