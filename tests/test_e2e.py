@@ -416,7 +416,7 @@ def test_the_crosstype_demo_script_runs_on_a_tiny_set_and_writes_its_table(engin
     import pandas as pd
     from crosstype_benchmark import RES, generate
     from crosstype_demo import clq, models, run, type_medians
-    from crosstype_null_calibration import null_field, origin, repeat, summarize
+    from crosstype_null_calibration import DISK, null_field, origin, repeat, summarize
 
     from insight_graph_service.core.settings import load_settings
 
@@ -443,9 +443,10 @@ def test_the_crosstype_demo_script_runs_on_a_tiny_set_and_writes_its_table(engin
     rows = [repeat(seed, settings.miner, settings) for seed in (0, 1)]
     assert all({"moran_i", "errors", "median_only", "dropped"} <= set(r) for r in rows)
     assert summarize(rows)["reps"] == 2 and 0 <= summarize(rows)["fwer"] <= 1
-    coarse, _, _ = null_field(np.random.default_rng(0), tmp_path, 1, 6)  # --res: the field on the level asked, its 271 cells
+    (level6 := tmp_path / "r6").mkdir()
+    coarse, _, _ = null_field(np.random.default_rng(0), level6, 1, 6)  # --res: the field on the level asked, its 271 cells
     points = pd.read_csv(coarse)
-    assert {h3.latlng_to_cell(a, b, 6) for a, b in zip(points["lat"], points["lon"])} == set(h3.grid_disk(origin(6), 9))
+    assert {h3.latlng_to_cell(a, b, 6) for a, b in zip(points["lat"], points["lon"])} == set(h3.grid_disk(origin(6), DISK))
 
 
 def test_the_crosstype_controls_script_runs_each_control_as_the_console_runs_a_link(tmp_path):

@@ -10,8 +10,9 @@ the null's own deal (``context.deal``).
 
     python scripts/crosstype_null_calibration.py [--reps 200] [--no-weights] [--ring R] [--res L]     # the result in .scratch/results
 
-``--res`` builds the fields on another H3 level (7 by default): the same 271 cells around the same place, each a cell
-of that level, so a level's calibration differs from another's by the cells' size alone.
+``--res`` builds the fields on another H3 level (3–10, 7 by default): the same 271 cells around the same place, each a
+cell of that level, with the same points per cell. A level changes which cells share a parent — the null's deal and
+the bootstrap's blocks —, not the points a cell holds: a real coarse level's fewer, denser cells are not what it covers.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from subgroup_miner.discovery import build_insights, run_discovery
 from subgroup_miner.ingestion import load_dataset
 
 RES = 7  # the fields' H3 level unless --res names another
+DISK = 9  # the fields' rings around the origin: 3·9·10 + 1 = 271 cells
 
 
 def origin(res: int) -> str:
@@ -63,9 +65,9 @@ def layer_size(ring: int) -> int:
     return 12 * 7 // (3 * ring * (ring + 1) + 1)
 
 
-def null_field(rng: np.random.Generator, folder: Path, ring: int = DEFAULT_RING, res: int = RES) -> tuple[Path, Path, float]:
+def null_field(rng: np.random.Generator, folder: Path, ring: int, res: int) -> tuple[Path, Path, float]:
     """One repeat's target and layer files, on the cells of ``res``, and the target metric's Moran's I over its cells."""
-    cells = [str(c) for c in h3.grid_disk(origin(res), 9)]
+    cells = [str(c) for c in h3.grid_disk(origin(res), DISK)]
     index = {c: i for i, c in enumerate(cells)}
     weight = rng.uniform(0.0, 0.32)  # Moran's I of the cells about 0–0.7 (0.1 → 0.25, 0.2 → 0.47, 0.3 → 0.67)
     load, mix = smooth(cells, index, weight, rng), smooth(cells, index, weight, rng)
@@ -137,7 +139,7 @@ def main() -> int:
     parser.add_argument("--reps", type=int, default=200)
     parser.add_argument("--no-weights", action="store_true", help="WEIGHT_BY_EVENTS off (on by default since 2026-11-05)")
     parser.add_argument("--ring", type=int, default=DEFAULT_RING, help="the layer's disk (the default's unless set)")
-    parser.add_argument("--res", type=int, default=RES, help="the fields' H3 level")
+    parser.add_argument("--res", type=int, default=RES, choices=range(3, 11), help="the fields' H3 level (the field holds on 3-10)")
     parser.add_argument("--label", default="current")
     args = parser.parse_args()
     config = settings()
