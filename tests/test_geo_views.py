@@ -322,7 +322,8 @@ def test_a_zones_fit_needs_more_than_chance_and_reads_one_place_on_every_level()
 
 def test_the_places_of_findings_in_drawn_zones_are_a_questions(engine, points_csv):
     """``POST /api/geo/places`` places each asked finding in each drawn zone as a question with that zone does, an id it
-    does not weigh left out; two zones of one id are refused, and so is a workspace the engine cannot use."""
+    does not weigh left out; two zones of one id, a zone of no area and one over ``MAX_ZONE_CELLS`` cells are refused, and so is
+    a workspace the engine cannot use."""
     from dataclasses import asdict
 
     upload_levels(engine, points_csv, geo="auto@8,7", table=True)
@@ -338,6 +339,33 @@ def test_the_places_of_findings_in_drawn_zones_are_a_questions(engine, points_cs
         assert twice.status_code == 400 and twice.json()["code"] == "invalid_options"
         boxed = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": {"bbox": [0, 0, 1, 1]}}], "pattern_ids": ids})
         assert boxed.status_code == 400 and "Polygon" in boxed.json()["detail"]  # a drawn zone, as the exports read it
+        line = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [2, 2], [0, 0]]]}
+        world = {"type": "Polygon", "coordinates": [[[-90, -60], [90, -60], [90, 60], [-90, 60], [-90, -60]]]}
+        for zone, detail in ((line, "no area"), (world, "over")):  # each zone is read at the finest level, 8
+            bad = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": zone}], "pattern_ids": ids})
+            assert bad.status_code == 400 and bad.json()["code"] == "invalid_options" and detail in bad.json()["detail"]
         engine.problem = "workspace was built with another representation"
         refused = client.post("/api/geo/places", json={"zones": [{"id": "Z1", "polygon": hot}], "pattern_ids": ids})
         assert refused.status_code == 409 and refused.json()["code"] == "workspace_degraded"
+
+
+def test_a_zone_is_bounded_before_it_is_filled():
+    """A box wider than 180° is its two halves, never the band across the antimeridian; a polygon of no area and a shape
+    over ``MAX_ZONE_CELLS`` cells at the level read are refused before any cell is filled."""
+    from subgroup_miner.spatial import SpatialError
+    from subgroup_miner.spatial_plane import MAX_ZONE_CELLS, geometry_to_cells
+
+    assert len(geometry_to_cells({"bbox": [-180, -90, 180, 90]}, 2)) == h3.get_num_cells(2)  # the whole map
+    wide = geometry_to_cells({"bbox": [-170, -60, 170, 60]}, 2)
+    assert h3.latlng_to_cell(0, 0, 2) in wide and h3.latlng_to_cell(0, 180, 2) not in wide
+    lat, lon = HOT
+    radius = 2 * h3.average_hexagon_edge_length(7, "m") * MAX_ZONE_CELLS**0.5
+    for bad, detail in (
+        ({"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [2, 2], [0, 0]]]}, "no area"),  # one line, not along a parallel
+        ({"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [0, 0], [0, 0]]]}, "no area"),
+        ({"type": "Polygon", "coordinates": [[]]}, "unreadable"),
+        ({"bbox": [-180, -90, 180, 90]}, "over"),  # the whole map at resolution 7: 98 million cells
+        ({"center": [lon, lat], "radius_m": radius}, "over"),
+    ):
+        with pytest.raises(SpatialError, match=detail):
+            geometry_to_cells(bad, 7)

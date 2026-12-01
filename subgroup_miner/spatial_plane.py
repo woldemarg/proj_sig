@@ -332,24 +332,42 @@ def parse_zone(cells: list[str]) -> frozenset[str]:
     return frozenset(cells)
 
 
-# ponytail: no size cap; a continent at resolution 10 takes minutes. Cap by the shape's area before exposing it beyond localhost
+MAX_ZONE_CELLS = 1_000_000  # the cells one zone may take at the level it is read at, estimated before it is filled
+
+
+def _ring_area(ring: list[list[float]]) -> float:
+    """Signed area in steradians of a ring whose edges are straight in longitude and latitude, as H3 reads them (an edge
+    over 180° of longitude crosses the antimeridian): Green's theorem, ∮ sin φ dλ along each edge."""
+    total = 0.0
+    for (x1, y1, *_), (x2, y2, *_) in zip(ring, [*ring[1:], ring[0]], strict=True):
+        dx = x2 - x1 - 360 * round((x2 - x1) / 360)
+        mid, half = math.radians(y1 + y2) / 2, math.radians(y2 - y1) / 2
+        total += math.radians(dx) * math.sin(mid) * (math.sin(half) / half if half else 1.0)
+    return total
+
+
 def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[str]:
     """The cells at ``resolution`` whose centres lie in ``geometry``: a GeoJSON Polygon, MultiPolygon, Feature or
     FeatureCollection (its own ``bbox`` member is metadata), ``{"center": [lon, lat], "radius_m": r}`` or
-    ``{"bbox": [west, south, east, north]}`` in degrees, west <= east (a box across 180° is a MultiPolygon of two). A shape that holds no
-    cell centre gives the cells under its vertices (a circle: the cell under its centre)."""
+    ``{"bbox": [west, south, east, north]}`` in degrees, west <= east (a box across 180° is a MultiPolygon of two; one wider
+    than 180° is read as its two halves). A shape that holds no cell centre gives the cells under its vertices (a circle:
+    the cell under its centre). A polygon of no area and a shape over ``MAX_ZONE_CELLS`` cells are refused."""
     try:
         if "bbox" in geometry and "type" not in geometry:
             w, s, e, n = map(float, geometry["bbox"])
             if not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90):
                 raise SpatialError(f"bbox {[w, s, e, n]} is not [west, south, east, north] in degrees with west <= east, south <= north")
-            geometry = {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
+            cuts = [w, (w + e) / 2, e] if e - w > 180 else [w, e]  # H3 reads an edge over 180° across the antimeridian
+            boxes = [[[[a, s], [b, s], [b, n], [a, n], [a, s]]] for a, b in zip(cuts, cuts[1:], strict=False)]
+            geometry = {"type": "MultiPolygon", "coordinates": boxes}
         if "center" in geometry:
             lon, lat = map(float, geometry["center"])
             if not (abs(lon) <= 180 and abs(lat) <= 90):
                 raise SpatialError(f"center {[lon, lat]} is not [lon, lat] in degrees")
             radius, centre = float(geometry["radius_m"]), h3.latlng_to_cell(lat, lon, resolution)
             k = int(radius / (1.5 * h3.average_hexagon_edge_length(resolution, "m"))) + 2  # ring k lies at least 1.5·k edges away
+            if 3 * k * (k + 1) + 1 > MAX_ZONE_CELLS:
+                raise SpatialError(f"a circle of {radius:g} m holds over {MAX_ZONE_CELLS:,} cells at resolution {resolution}")
             inside = {c for c in h3.grid_disk(centre, k) if h3.great_circle_distance(h3.cell_to_latlng(c), (lat, lon), "m") <= radius}
             return frozenset(inside or {centre})
         kind = geometry.get("type")
@@ -365,6 +383,11 @@ def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[st
             "type": "MultiPolygon",
             "coordinates": [[[[x if -180 <= x <= 180 else (x + 180) % 360 - 180, y] for x, y, *_ in ring] for ring in poly] for poly in polygons],
         }
+        area = sum(abs(_ring_area(poly[0])) - sum(abs(_ring_area(r)) for r in poly[1:]) for poly in geometry["coordinates"])
+        if area < 1e-14:  # under half a square metre: vertices on one point or one line
+            raise SpatialError("the polygon has no area")
+        if area / (4 * math.pi) * h3.get_num_cells(resolution) > MAX_ZONE_CELLS:
+            raise SpatialError(f"the zone holds over {MAX_ZONE_CELLS:,} cells at resolution {resolution}")
         cells = set(h3.geo_to_cells(geometry, resolution))
         if not cells:
             rings = [r for poly in geometry["coordinates"] for r in poly]
@@ -372,6 +395,7 @@ def geometry_to_cells(geometry: dict[str, Any], resolution: int) -> frozenset[st
         return frozenset(cells)
     except (
         AttributeError,
+        IndexError,
         KeyError,
         OverflowError,
         TypeError,
