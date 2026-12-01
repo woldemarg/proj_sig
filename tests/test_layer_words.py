@@ -15,7 +15,8 @@ from test_scope_words import geo_pattern
 from graph_query_engine.graph import insight_reading
 from graph_query_engine.question import parse_query
 from insight_contracts import Condition, PhenomenonThresholds, Shift, wording
-from insight_graph_service.core import geo_views
+from insight_contracts.graph import dataset_node_id
+from insight_graph_service.core import geo_views, uploads
 from insight_graph_service.server.app import create_app
 from insight_graph_service.server.views import variant_groups
 
@@ -143,3 +144,25 @@ def test_a_focused_run_insight_brings_its_layers_points(tmp_path, monkeypatch):
     step = -(-layer["n_points"] // geo_views.LAYER_POINTS_MAX)  # ceil: every k-th, the first and the last stretch of the file alike
     assert thin["n_points"] == layer["n_points"] and thin["points"] == layer["points"][::step]
     assert len(thin["points"]) <= geo_views.LAYER_POINTS_MAX
+
+
+def test_a_run_that_names_no_disk_reads_as_the_cell_and_its_six_neighbours(tmp_path):
+    """A run's record without ``context_ring`` was counted over ring 1, the disk a dataset id names none for
+    (``dataset_fingerprint``): the batch list, the insight's card, its layer points, the layer's table for ADS and a
+    re-check's reading take it so, one such record never failing the list; a recorded ring reads as recorded."""
+    engine, client, run = run_of(tmp_path)
+    found = [p["id"] for p in engine.ws.patterns() if p["dataset_id"] == run["dataset_id"]]
+    bare = {k: v for k, v in run.items() if k != "context_ring"}
+    engine.ws._batches[run["batch_id"]] = bare  # replaced whole, as a save replaces a record
+    del engine.graph().nodes[dataset_node_id(run["dataset_id"])]["props"]["context_ring"]
+    with client:
+        rows = client.get("/api/batches").json()
+        card = client.get(f"/api/nodes/{found[0]}").json()
+        drawn = client.get(f"/api/geo/{run['dataset_id']}/patterns/{found[0]}").json()["layer_points"]
+        table = engine.maps().table_rows(run["dataset_id"], layer="schools")[1]
+        engine.ws._batches[run["batch_id"]] = bare | {"context_ring": 0}
+        alone = next(x for x in client.get("/api/batches").json() if x["batch_id"] == run["batch_id"])
+    assert len(rows) == len(engine.ws.list_batches())  # every row, the bare run's among them
+    assert next(x for x in rows if x["batch_id"] == run["batch_id"])["disk_words"] == wording.disk_words(1)
+    assert card["link"]["disk"] == wording.disk_words(1) and drawn and drawn[0]["n_points"] > 0 and table["ring"] == 1
+    assert uploads.reading(bare)["context_ring"] == 1 and alone["disk_words"] == wording.disk_words(0)
