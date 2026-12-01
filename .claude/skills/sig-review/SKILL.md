@@ -1,6 +1,6 @@
 ---
 name: sig-review
-description: Independent, evidence-based technical review of a commit, commit range, pull request, branch or milestone in the SIG repository. Eight additive lenses (statistics, place, graph navigation, data integrity, time, interface, then the end-to-end flow, then cleanup) are merged by synthesis into one FINAL_REVIEW.md. Read-only — writes reports, never code. Use when asked to review a commit, a PR/MR, a branch or a milestone, or to run one review lens.
+description: Independent, evidence-based technical review of a commit, commit range, pull request, branch or milestone in the SIG repository. Nine lenses (statistics, place, graph navigation, data integrity, time, interface, prompts, then the end-to-end flow, then cleanup) are merged by synthesis into one FINAL_REVIEW.md. Read-only — writes reports, never code. Use when asked to review a commit, a PR/MR, a branch or a milestone, or to run one review lens.
 argument-hint: "[commit | A..B | PR number | branch | milestone] [lens]"
 ---
 
@@ -28,7 +28,7 @@ From the request (or the arguments after `/sig-review`). Run `git fetch origin` 
 | milestone | `gh issue list --milestone "<title>" --state all`, then the PRs that close those issues | — | the tip of the branch those PRs merged into |
 | nothing given | the current branch, as a branch | as a branch | as a branch |
 
-Lens — optional: `math`, `geo`, `graph`, `data`, `system`, `temporal`, `ux`, `cleanup`, or `synthesis` (merges the existing reports). None given means the full review (§4).
+Lens — optional: `math`, `geo`, `graph`, `data`, `system`, `temporal`, `ux`, `prompts`, `cleanup`, or `synthesis` (merges the existing reports). None given means the full review (§4).
 
 Output directory: `review-reports/<target>/` (gitignored), for example `review-reports/pr-118/`, `review-reports/abc1234/`, `review-reports/m9a/`. Record the target, the base and the reviewed revision (its sha).
 
@@ -58,6 +58,7 @@ Do not judge the system from one file when correctness depends on its callers, d
 | data | fields, types, round-trip, journal, snapshot, digests, a partial or mismatched record | whether the value is the right quantity, the order of calls in a scenario |
 | temporal | calendars, intervals, cores and events as relations, who is in a period, alignment | the series estimators, walks that are not time, the screen |
 | ux | focus, the on-screen order, the look, the words a person reads | whether the fact shown is true, the API contract |
+| prompts | the chat prompt, the ADS task and its dictionary, and the prompt that rewrites the ADS report: block shape, one wording, no baked-in domain, no second copy of a fact the engine or another of those texts already states | whether the number, place, path, field, or calendar is true; whether the text was delivered; the words on the screen |
 | system | the scenario from the first call to the last result, across services | re-deriving any quantity the lenses above own |
 | cleanup | dead, duplicated and needless code | a wrong behaviour |
 | synthesis | verify, deduplicate and order the fixes | a new review of the code |
@@ -95,7 +96,7 @@ Running commands is allowed when it produces evidence and changes nothing: `git`
 Every lens and the synthesis apply this whole file; where a lens file sets its own self-review or report, that part replaces §5 or §7.
 
 - **One lens** (`/sig-review <target> <lens>`): read `lenses/<lens>.md` (`synthesis` reads `synthesis.md`) and write that report.
-- **Full review** (default): run `math`, `geo`, `graph`, `data`, `temporal`, `ux` (parallel subagents when you can start them, each given this file, its lens file and the target), then `system`, then `cleanup`, then `synthesis.md`. The six are additive and do not read each other's reports. `system` reviews the end-to-end flow of the same target and does not read them either. `cleanup` and `synthesis` run last; only synthesis reads the reports. A lens whose surface the change does not touch is skipped — say which and why in `FINAL_REVIEW.md` (a skipped lens is not a passed one).
+- **Full review** (default): run `math`, `geo`, `graph`, `data`, `temporal`, `ux`, `prompts` (parallel subagents when you can start them, each given this file, its lens file and the target), then `system`, then `cleanup`, then `synthesis.md`. The seven are additive and do not read each other's reports. `system` reviews the end-to-end flow of the same target and does not read them either. `cleanup` and `synthesis` run last; only synthesis reads the reports. A lens whose surface the change does not touch is skipped — say which and why in `FINAL_REVIEW.md` (a skipped lens is not a passed one).
 
 | Lens | File | Report | Usually bites in |
 |---|---|---|---|
@@ -106,6 +107,7 @@ Every lens and the synthesis apply this whole file; where a lens file sets its o
 | system | `lenses/system.md` | `05-system-interactions.md` | the path across `core/engine.py`, `server/`, `evidence_narrator_service/`, `llm_model_broker/`, `compose.yaml` and the console's API calls |
 | temporal | `lenses/temporal.md` | `07-temporal.md` | `subgroup_miner/temporal.py` (calendar, core, parent period), `graph_query_engine/temporal.py` (the interval), `snapshot._temporal_plane`, `DualGraph.members`, a layer's `align` |
 | ux | `lenses/ux.md` | `08-ux.md` | `sig_web_console/static/` (`index.html`, `app.js`, `graph.js`, `timeline.js`, `chat.js`, `geo.js`, `datasets.js`, `style.css`), words a person reads |
+| prompts | `lenses/prompts.md` | `09-prompts.md` | `evidence_narrator_service/narration.py`, `graph_query_engine/evidence.py` (`to_prompt`), `ads_bridge_service/task.py`, `ads_bridge_service/prompts/joint_response.jinja` |
 | cleanup | `lenses/cleanup.md` | `06-ponytail-cleanup.md` | the change's own code |
 | synthesis | `synthesis.md` | `FINAL_REVIEW.md` | all reports above |
 

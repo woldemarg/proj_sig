@@ -13,7 +13,8 @@ The intermediate reports, in the output directory:
 - `05-system-interactions.md`;
 - `06-ponytail-cleanup.md`;
 - `07-temporal.md`;
-- `08-ux.md`.
+- `08-ux.md`;
+- `09-prompts.md`.
 
 Find the files actually present. A missing report is not a passed check: name it, and the reason if the lens was skipped as not applicable.
 
@@ -35,7 +36,7 @@ Do not trust an intermediate report: it is a source of hypotheses to check. Afte
 
 ## 2. Deduplicate and reconcile
 
-A finding filed on the wrong surface is moved to the lens that owns it, not copied. The same defect written up in two reports is one finding: keep the write-up of the lens that owns the root, and cite the other as a consequence. A `system` finding that only shows the symptom of a `math`, `geo`, `graph`, `data`, `temporal` or `ux` root is that root, with the scenario as its impact.
+A finding filed on the wrong surface is moved to the lens that owns it, not copied. The same defect written up in two reports is one finding: keep the write-up of the lens that owns the root, and cite the other as a consequence. A `system` finding that only shows the symptom of a `math`, `geo`, `graph`, `data`, `temporal`, `ux` or `prompts` root is that root, with the scenario as its impact.
 
 Merge findings only when they truly are the same defect, and then:
 
