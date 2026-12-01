@@ -17,7 +17,8 @@ from subgroup_miner.spatial import SpatialError, select_levels
 
 def test_auto_picks_the_levels_from_the_points(points_csv, engine, tmp_path, monkeypatch):
     """``@auto``: the finest resolution with enough dense cells, holding half its points, and few enough cells at its
-    region level (its own below the finest region level), then the coarser region levels; the same file the same levels;
+    region level (up to the level above the finest region level; its own finer than that, and below them), then the
+    coarser region levels; the same file the same levels;
     a denser file a finer level; a sparse wide file the level its points fill, not the one its territory does; points
     piled on a few spots not the level where only those spots are dense; an upload with ``@auto`` is the upload of its levels."""
     cfg, levels = MinerConfig(), (7, 5, 3, 1)
@@ -29,7 +30,13 @@ def test_auto_picks_the_levels_from_the_points(points_csv, engine, tmp_path, mon
         n: select_levels(rng.uniform(36, 37, n), rng.uniform(-120, -119.17, n), levels, min_rows=50, min_cell_points=5)["chosen"][0]
         for n in (2_000, 50_000)
     }
-    assert finest == {2_000: 6, 50_000: 7}  # the denser file the finer level; 8 has 10,000 cells of its own
+    assert finest == {2_000: 6, 50_000: 8}  # the denser file the finer level; 8 counts its ~10,000 cells' regions at 7
+    dense = np.random.default_rng(7)  # a wide set dense on 9 too: ~13,000 cells on 9, ~9,000 on 8, ~4,000 on 7
+    spots = 36 + dense.random(9_000) * 1.6, -120 + dense.random(9_000) * 1.6
+    lat, lon = (np.repeat(s, 8) + dense.normal(0, 3e-4, 72_000) for s in spots)
+    wide_fine = select_levels(lat, lon, levels, min_rows=50, min_cell_points=5)
+    assert wide_fine["chosen"] == [8, 7] and wide_fine["candidates"]["9"]["cap_cells"] > 5_000  # 9 counts its own: never past 8
+    assert wide_fine["candidates"]["8"]["cap_cells"] == wide_fine["candidates"]["7"]["cells"] < 5_000 < wide_fine["candidates"]["8"]["cells"]
     with pytest.raises(SpatialError, match="dense cells < MIN_ROWS"):  # many cells, none dense: the refusal names that
         select_levels(rng.uniform(-80, 80, 3_000), rng.uniform(-179, 179, 3_000), levels, min_rows=50, min_cell_points=5)
     town = select_levels(50 + rng.random(5_000) * 0.09, 30 + rng.random(5_000) * 0.14, levels, min_rows=50, min_cell_points=5)

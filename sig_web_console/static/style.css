@@ -111,7 +111,6 @@ details.adv[open] > summary { margin-bottom: 8px; }
 .ds-icon:hover { background: var(--sunken); color: var(--ink); } .ds-del:hover { background: var(--bad-soft); color: var(--bad); }
 .ds-icon:disabled { opacity: .4; cursor: not-allowed; } .ds-icon:disabled:hover { background: transparent; color: var(--muted); }
 @media (hover: hover) { .ds-del { opacity: 0; } .ds:hover .ds-del, .ds:focus-within .ds-del, .ds-group-head:hover .ds-del, .ds-group-head:focus-within .ds-del { opacity: 1; } }  /* a destructive action: shown on the row it acts on */
-.ds-why { margin: 0 8px 4px; }
 .ds-link { display: block; margin: 2px 0; padding: 5px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .ds-link:hover { background: var(--accent-soft); }
 #link-dialog, #upload-dialog, #ads-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }

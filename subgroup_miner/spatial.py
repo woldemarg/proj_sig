@@ -137,7 +137,9 @@ def select_levels(lat: np.ndarray, lon: np.ndarray, region_levels: tuple[int, ..
     lat, lon, counts = lat[ok], lon[ok], {}
     finest_region = max(region_levels, default=-1)
     region_of = {res: max((lv for lv in region_levels if lv <= res), default=None) for res in GEO_AUTO_RESOLUTIONS}
-    cap_of = {res: res if lv is None or res > finest_region else lv for res, lv in region_of.items()}  # where cap_cells count
+    # where cap_cells count: a level reads its regions at its region level, the one above the finest region level too (as
+    # 6 and 4 read theirs at 5 and 3); a finer one counts its own cells, so a small area cannot climb to the finest level
+    cap_of = {res: res if lv is None or res > finest_region + 1 else lv for res, lv in region_of.items()}
     pairs, back = distinct_points(lat, lon)
     for res in sorted({*GEO_AUTO_RESOLUTIONS, *cap_of.values()}, reverse=True):
         # each point indexed at each level as build_cells does: H3 children do not tile their parent

@@ -115,7 +115,6 @@ class CrossTypeIn(BaseModel):
     layers: list[str]  # one upload whose points become its context layer (a second layer is a second run)
     ring: int | str | None = None  # their disk: 0, 1 (empty), 2
     levels: list[int | str] | None = None  # H3 levels of the target; empty: its finest
-    allow_coarse: bool = False  # a level coarser than LINK_MIN_LEVEL too (scripts and eval; the console never asks)
     align: str | None = None  # span: an event layer's events within the target's span only
     layer_where: dict[str, str] | None = None  # {upload id: column=value}: a layer stored whole read under a filter
     count_values: str | None = None  # column=value,...: per-type counters of the run; empty: none; absent: the target level's own
