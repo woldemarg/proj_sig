@@ -57,8 +57,6 @@ from subgroup_miner.ingestion import (
     parse_tz,
     parse_where,
     read_rows,
-    read_times,
-    resolve_grid,
 )
 from subgroup_miner.selection import select_insights
 from subgroup_miner.spatial import SpatialError, sac_summary
@@ -360,7 +358,8 @@ class Engine:
         """Store an uploaded file (at most ``MAX_UPLOAD_MB``) and register one batch per level (UPLOADED), each an ordinary
         dataset with its own id, all with the file's ``upload_id`` (``resolve_levels``); ``<locator>@auto`` reads the
         levels from the points (``select_levels``); ``supersedes`` names the dataset or upload this one replaces once it is
-        READY (``uploads.replaced_by``). ``time`` names a time column, binned by ``grid`` after admission (by default
+        READY (``uploads.replaced_by``). ``time`` names a time column, or ``auto`` picks one by its values and keeps the
+        selection as ``time_selection`` (``uploads.resolve_time``; none fits: no time), binned by ``grid`` after admission (by default
         ``auto``, kept so on the record: the span's unit, ``resolve_grid``, coarsened until the admitted insights are
         measurable, ``fit_grid``; docs/02_discovery.md §2.10): a column that does not read, spans more than ``TEMPORAL_MAX_BINS`` bins or
         gives fewer than ``TEMPORAL_MIN_BINS`` measurable ones refuses the upload. ``context``: (filename, stream) of
@@ -392,16 +391,15 @@ class Engine:
         auto = res.strip().lower() == "auto"
         levels = [] if auto else uploads.resolve_levels(geo, table, self.settings.region_levels, self.settings.miner.geo_resolution)
         path = self.ws.save_upload(name, stream, self.settings.max_upload_bytes)  # UploadTooLarge past the cap
-        selection, refused = None, None
+        selection, refused, picked = None, None, None
         try:
             rows = read_rows(path, where) if where or time or count_values else None  # a value no row holds is refused, listed
             counts = uploads.resolve_counts(rows, count_values, self.settings.miner, geo)
             if auto:
                 selection = auto_levels(path, locator.strip(), self.settings.miner, self.settings.region_levels, where)
-            if time:
-                times, s = read_times(rows, time, tz), self.settings  # the file's rows on their span's unit; a geo level's points at VALIDATING
+            if time:  # a named column over the file's rows (a geo level's points again at VALIDATING); auto picks one
                 assert grid is not None  # parsed above with the time column
-                check_time(times, time, resolve_grid(times, grid), s.temporal_min_bins, s.temporal_max_bins, tz=tz)
+                time, picked = uploads.resolve_time(rows, time, grid, tz, self.settings, locator.strip() if geo else None, table)
         except IngestionError as exc:
             refused = PipelineError(exc.code, str(exc))
         if not path.exists():  # the workspace was reset while the file streamed in or was read
@@ -445,6 +443,7 @@ class Engine:
         if table:  # the geo and the table levels share bins and categories: each applies those it has
             options["strict"] = False
         doc = uploads.upload_doc(self.ws.list_batches(), upload_id) if metadata is None else None  # a new reading takes the upload's
+        kept = {k: v for k, v in {"metadata_doc": doc, "time_selection": picked}.items() if v}
         return [  # the table level leaves the point columns out
             self.submit(
                 path,
@@ -456,7 +455,7 @@ class Engine:
                 count_values=counts if g else (),
                 baseline=baseline if g else None,
                 context_ring=ring,
-                inherited={"metadata_doc": doc} if doc else None,
+                inherited=kept or None,
                 **options,
             )
             for g, level in levels
@@ -504,8 +503,9 @@ class Engine:
         ``geo_levels`` is the ``@auto`` selection, kept as ``profile.geo.levels`` whatever the batch's end; ``locator`` the point
         columns a table level leaves out; ``supersedes`` a dataset or upload id this one replaces (outside the dataset id too);
         ``time``, ``grid`` and ``tz`` a time column, its calendar unit and the zone of its calendar (docs/02_discovery.md §2.10);
-        ``context`` the stored context layers and ``context_ring`` their disk (§2.9); ``inherited`` what a cross-type run
-        keeps of its target's record and ``warnings`` what it already says of the run (its layers' time rule; ``uploads.cross_runs``).
+        ``context`` the stored context layers and ``context_ring`` their disk (§2.9); ``inherited`` the record's fields decided
+        before it — what a cross-type run keeps of its target's record, the upload's document a new reading takes, ``time=auto``'s
+        selection — and ``warnings`` what it already says of the run (its layers' time rule; ``uploads.cross_runs``).
         """
         trust = {k: v for k, v in uploads.resolve_dataset_metadata(source, reliability, indicators).items() if v}
         trust |= {k: v for k, v in uploads.resolve_declared_metadata(glossary, metadata)[0].items() if v}

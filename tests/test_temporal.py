@@ -24,13 +24,14 @@ from graph_query_engine.question import ParsedQuery, parse_query
 from graph_query_engine.seeds import SEED_TIME_WEIGHT, SeedMatch, score_pattern
 from graph_query_engine.temporal import period_interval, time_facts, time_line, time_score
 from insight_contracts import LATENT_EDGES, STRUCTURAL_EDGES, UNDIRECTED_EDGES, EdgeType, GraphEdge, Shift, wording
+from insight_graph_service.core import uploads
 from insight_graph_service.core.demo import generate_retail_dataset
 from insight_graph_service.core.errors import PipelineError
 from insight_graph_service.core.snapshot import compute_metadata_integrity, metadata_digest
 from insight_graph_service.server.app import create_app
 from insight_graph_service.server.views import cytoscape_elements, node_details
 from subgroup_miner.config import MinerConfig
-from subgroup_miner.ingestion import IngestionError, load_dataset, parse_tz, read_times, resolve_grid
+from subgroup_miner.ingestion import IngestionError, load_dataset, parse_tz, read_times, resolve_grid, resolve_time_column
 from subgroup_miner.spatial import build_cells, point_profile
 from subgroup_miner.temporal import (
     DROPPED_AT,
@@ -360,6 +361,62 @@ def test_the_time_column_is_read_apart_and_its_grid_names_another_analysis(tmp_p
     assert len({plain.dataset_id, weekly.dataset_id, monthly.dataset_id, by_span.dataset_id}) == 4
     assert any("without a readable time" in w for w in weekly.warnings)
     assert plain.time is None and plain.grid is None
+
+
+def dated(rows: int = 600) -> pd.DataFrame:
+    """``table`` with date columns of every kind ``time=auto`` meets, in this order: two full ones a day apart, day-first
+    text, one read on 70 % of the rows and one on 30 %, a time of day without a date; and columns that only look like
+    time — names (``weekday``, ``month``, ``hour_band``, ``time_of_day``) and epoch numbers."""
+    frame, times = table(rows=rows)
+    rng = np.random.default_rng(5)
+    frame["visit_date"] = times.dt.strftime("%Y-%m-%d %H:%M:%S")
+    frame["updated_at"] = (times + pd.Timedelta(days=1)).dt.strftime("%Y-%m-%d")
+    frame["day_first"] = times.dt.strftime("%d/%m/%Y")
+    frame["noted"] = frame["updated_at"].where(rng.random(rows) < 0.7)
+    frame["closed_on"] = frame["updated_at"].where(rng.random(rows) < 0.3)
+    frame["clock"] = times.dt.strftime("%H:%M:%S")
+    frame["weekday"] = times.dt.day_name()
+    frame["month"] = times.dt.month
+    frame["hour_band"] = np.where(rng.random(rows) < 0.5, "08-12", "12-18")
+    frame["stamp"] = times.astype("int64") // 10**9
+    return frame
+
+
+def test_time_auto_picks_a_column_by_its_values_and_says_why(engine):
+    """``time=auto`` (docs/02_discovery.md §2.10): a column is a candidate when its values read as dates — never its name
+    —, at least half of the rows read and its times carry a series (the check every level repeats); the one with the
+    most rows read wins, the earlier on a tie, and the selection names every date column, read or refused, with why."""
+    frame = dated()
+    column, selection = uploads.resolve_time(frame, "auto", "auto", None, engine.settings)
+    assert column == selection["chosen"] == "visit_date"
+    assert selection["fits"] == ["visit_date", "updated_at", "day_first", "noted"]  # most read first, the earlier on a tie
+    assert set(selection["read"]) == {"visit_date", "updated_at", "day_first", "noted", "closed_on", "clock"} and selection["read"]["noted"] < 1
+    assert set(selection["refused"]) == {"closed_on", "clock"}  # under half the rows; one day of 1900, no series
+    assert "TIME_MIN_READ" in selection["refused"]["closed_on"] and "TEMPORAL_MIN_BINS" in selection["refused"]["clock"]
+    named, none = uploads.resolve_time(frame, "updated_at", "auto", None, engine.settings), resolve_time_column(frame[["g", "weekday", "month"]])
+    assert named == ("updated_at", None) and none == {"chosen": None, "fits": [], "read": {}, "refused": {}}
+    with pytest.raises(IngestionError, match="TEMPORAL_MIN_BINS"):  # a named column that carries no series is refused, as before
+        uploads.resolve_time(frame, "clock", "auto", None, engine.settings)
+
+
+def test_an_upload_with_time_auto_is_the_upload_of_the_column_it_picks(engine, tmp_path, points_csv):
+    """The picked column goes on as if it were named — the same dataset id, so the named upload of the same file is a
+    repeat —, with the selection on every level's record; a file without a date column has no time, the grid and zone
+    sent with ``auto`` dropped, and a geo level picks over its located points (VALIDATING never refuses the pick)."""
+    path = tmp_path / "events.csv"
+    dated().to_csv(path, index=False)
+    (picked,) = upload_levels(engine, path, time="auto", grid="week", tz="Europe/Kyiv")
+    (named,) = upload_levels(engine, path, time="visit_date", grid="week", tz="Europe/Kyiv")
+    assert picked["status"] == "READY" and (picked["time"], picked["grid"], picked["tz"]) == ("visit_date", "week", "Europe/Kyiv")
+    assert picked["time_selection"]["chosen"] == "visit_date" and "time_selection" not in named
+    assert named["status"] == "SKIPPED" and named["dataset_id"] == picked["dataset_id"]
+    plain = tmp_path / "plain.csv"
+    dated()[["g", "m", "flat", "weekday", "month", "hour_band", "stamp"]].to_csv(plain, index=False)
+    (untimed,) = upload_levels(engine, plain, time="auto", grid="week", tz="Europe/Kyiv")
+    assert untimed["status"] == "READY" and not {"time", "grid", "tz", "temporal"} & set(untimed)
+    assert untimed["time_selection"] == {"chosen": None, "fits": [], "read": {}, "refused": {}}
+    (geo,) = upload_levels(engine, points_csv, geo="latitude,longitude@8", time="auto")
+    assert geo["status"] == "READY" and geo["time"] == geo["time_selection"]["chosen"] == "when" and geo["temporal"]["column"] == "when"
 
 
 def test_a_time_column_reads_in_one_format_never_a_date_per_value():

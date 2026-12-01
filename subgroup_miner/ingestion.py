@@ -7,7 +7,7 @@ import functools
 import hashlib
 import warnings
 import zoneinfo
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from subgroup_miner.spatial import (
     GEO_MODE_MAX_LEVELS,
     SpatialContext,
     SpatialError,
+    _as_datetime,
     build_cells,
     forget_profile,
     locate_points,
@@ -422,6 +423,34 @@ def zone_counts(
     }
     table = {"total": len(frame), "resolution": resolution, "columns": cell_column_names(resolution)}
     return table | {"unlocated": int(per_cell.get("", 0)), "zones": counts}
+
+
+TIME_AUTO = "auto"  # the time option that picks the column itself (resolve_time_column)
+TIME_MIN_READ = 0.5  # a column time=auto picks: at least this share of the rows reads as a time
+
+
+def resolve_time_column(frame: pd.DataFrame, check: Callable[[str], None] = lambda column: None) -> dict[str, Any]:
+    """The time column ``time=auto`` picks (docs/02_discovery.md §2.10): of the columns whose values read as dates
+    (``spatial._as_datetime``: by their values, never their names), those with at least ``TIME_MIN_READ`` of the rows
+    read and that ``check`` accepts (it raises ``IngestionError`` for a column whose times cannot carry the series), the
+    one with the most rows read, the earlier on a tie. ``{chosen, fits, read, refused}``: ``fits`` the columns that fit,
+    best first, ``chosen`` the first of them (None without one), ``read`` each date column's share of the rows read,
+    ``refused`` why a date column does not fit."""
+    read: dict[str, float] = {}
+    refused: dict[str, str] = {}
+    for column in map(str, frame.columns):
+        if (times := _as_datetime(frame[column])) is None:
+            continue
+        read[column] = round(int(times.notna().sum()) / max(len(frame), 1), 4)
+        if read[column] < TIME_MIN_READ:
+            refused[column] = f"{read[column]:.0%} of the rows read as times (TIME_MIN_READ {TIME_MIN_READ:.0%})"
+            continue
+        try:
+            check(column)
+        except IngestionError as exc:
+            refused[column] = str(exc)
+    fits = sorted((c for c in read if c not in refused), key=lambda c: -read[c])  # stable: the earlier column on a tie
+    return {"chosen": fits[0] if fits else None, "fits": fits, "read": read, "refused": refused}
 
 
 def read_times(frame: pd.DataFrame, column: str, tz: str | None = None) -> pd.Series:

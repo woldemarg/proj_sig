@@ -11,8 +11,10 @@ import pytest
 from conftest import wait_batch
 from fastapi.testclient import TestClient
 
+from insight_graph_service.core import uploads
 from insight_graph_service.core.demo import DEMO_DIR, demo_datasets
 from insight_graph_service.server.app import create_app
+from subgroup_miner.ingestion import read_rows, resolve_time_column
 
 
 def test_every_shipped_dataset_is_its_pinned_file_and_names_columns_it_has():
@@ -31,6 +33,20 @@ def test_every_shipped_dataset_is_its_pinned_file_and_names_columns_it_has():
         assert locator in ("", "auto") or set(locator.split(",")) <= set(header), d["key"]
         assert len(options.get("source", "")) <= 120  # the form's field
     assert (DEMO_DIR / "SOURCES.md").read_text(encoding="utf-8").count("## ") == len(shipped)
+
+
+def test_time_auto_picks_every_shipped_datasets_declared_time_column(engine):
+    """The shipped manifests name their time columns by hand: ``time=auto`` picks the same one from the values alone, a
+    dataset without one gets none, and no look-alike column (a weekday, an hour band, a month) is ever picked; a
+    context-only set is read as a layer is, by its values alone (``uploads.store_layer``)."""
+    for d in demo_datasets():
+        options, rows = d["options"], read_rows(DEMO_DIR / d["file"], d["options"].get("where"))
+        if d.get("context_only"):
+            picked = resolve_time_column(rows)["chosen"]
+        else:
+            locator = options.get("geo", "").partition("@")[0] or None
+            picked = uploads.resolve_time(rows, "auto", "auto", options.get("tz"), engine.settings, locator, bool(options.get("table")))[0]
+        assert picked == options.get("time"), d["key"]
 
 
 def test_a_shipped_dataset_uploads_by_its_key_with_the_forms_options(engine):
