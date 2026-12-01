@@ -232,7 +232,13 @@ def create_app(engine: Engine) -> FastAPI:
         timed = lambda b: {"time_words": words} if (words := wording.layer_time_words(b.get("context") or ())) else {}  # noqa: E731 — its layers' time, in words
         named = lambda b: {"dimension_words": dimension_words(b)} if (b.get("profile") or {}).get("selected_dimensions") else {}  # noqa: E731
         return [
-            engine.polled(b) | state.get(b["batch_id"], {}) | timed(b) | named(b) for b in reversed(listed) if upload_id in (None, b.get("upload_id"))
+            engine.polled(b)
+            | state.get(b["batch_id"], {})
+            | timed(b)
+            | named(b)
+            | ({"disk_words": wording.disk_words(b["context_ring"])} if b.get("cross") else {})
+            for b in reversed(listed)
+            if upload_id in (None, b.get("upload_id"))
         ]
 
     @app.get("/api/batches/{batch_id}")

@@ -31,7 +31,8 @@ def run_of(tmp_path):
 
 def test_a_runs_insights_carry_their_conditions_and_metric_in_words(tmp_path):
     """``GET /api/graph``: a Pattern node holds ``words`` (its conditions as the drawer reads them) and ``metric_words``,
-    so the table and its chips never print a column's name; the batch card's dimensions come in words too."""
+    so the table and its chips never print a column's name; the batch card's dimensions come in words too, and a
+    run's disk (the default here: no ring asked)."""
     engine, client, run = run_of(tmp_path)
     with client:
         nodes = [n["data"] for n in client.get("/api/graph").json()["nodes"] if n["data"].get("dataset") == run["dataset_id"]]
@@ -41,6 +42,7 @@ def test_a_runs_insights_carry_their_conditions_and_metric_in_words(tmp_path):
     assert any("schools" in w for d in nodes for w in d["words"])  # the layer named by its file, not by its column
     words = listed["dimension_words"]
     assert words["context_schools_band"] and "_" not in words["context_schools_band"]
+    assert listed["disk_words"] == wording.disk_words(1)
 
 
 def test_one_effect_under_several_conditions_is_one_row_and_a_mirror_is_its_complement():

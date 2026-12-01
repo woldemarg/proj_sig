@@ -75,7 +75,7 @@ label.chk { display: flex; align-items: center; gap: 6px; } label.chk:has(input:
 .drop svg { color: var(--accent); margin-bottom: 2px; }
 .drop .file { font-size: 13px; color: var(--accent); font-weight: 600; word-break: break-all; }
 #roles:not(:has(#role-events:checked)) + .geo-opt { display: none; }  /* the person's level, asked for events on the map */
-.time-opt { margin-top: 8px; } .time-opt:not(:has(#use-time:checked)) .field { display: none; }  /* the column asked once time is ticked */
+.time-opt { margin-top: 8px; } .time-opt:not(:has(input[type=checkbox]:checked)) .field { display: none; }  /* the column asked once time is ticked */
 .roles { border: 0; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px; } .roles legend { width: 100%; }
 .role-card { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--r-xs); cursor: pointer; font-size: 13px; } .role-card b { font-weight: 560; }
 .adv-h { margin: 14px 0 0; font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
@@ -126,7 +126,7 @@ details.adv[open] > summary { margin-bottom: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--r-xs); font-size: 11.5px; font-weight: 620; background: var(--sunken); color: var(--ink-2); white-space: nowrap; }
 .chip.ok { background: var(--ok-soft); color: var(--ok); } .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .ds-src { margin-top: 6px; }
-.ds-docs { display: flex; align-items: center; gap: 2px; margin: 0; padding: 0 8px 4px; } .ds-doc-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: var(--r-xs); } .ds-doc-x:hover:not(:disabled) { color: var(--bad); background: var(--bad-soft); } .ds-doc-x:disabled { opacity: .4; cursor: default; }
+.ds-time { margin: 0; padding: 0 8px 4px; } .ds-docs { display: flex; align-items: center; gap: 2px; margin: 0; padding: 0 8px 4px; } .ds-doc-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: var(--r-xs); } .ds-doc-x:hover:not(:disabled) { color: var(--bad); background: var(--bad-soft); } .ds-doc-x:disabled { opacity: .4; cursor: default; }
 .chip.warn { background: var(--warn-soft); color: var(--warn); } .chip.run { background: var(--accent-soft); color: var(--accent); }
 .progress { height: 4px; border-radius: 99px; background: var(--sunken); overflow: hidden; margin-top: 6px; }
 .progress > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .5s; }

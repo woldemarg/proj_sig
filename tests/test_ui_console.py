@@ -80,6 +80,22 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"{url}/")
         page.wait_for_function("typeof S !== 'undefined'", timeout=20000)
+        line = page.evaluate(
+            "uploadTime([{ time: 'visit_date', time_selection: { chosen: 'visit_date', fits: ['visit_date', 'updated_at'], read: {}, refused: {} } }])"
+        )
+        assert "час: visit_date · авто · також: updated_at" in line and "завантажте файл знову з її назвою" in line  # all of it in the line
+        assert "час: when · обрано" in page.evaluate("uploadTime([{ time: 'when' }])") and page.evaluate("uploadTime([{}])") == ""
+        assert "колонки з датами не знайдено · авто" in page.evaluate(
+            "uploadTime([{ time_selection: { chosen: null, fits: [], read: {}, refused: {} } }])"
+        )
+        tree = page.evaluate(  # two readings of one file with other dates, a run reading a layer with dates
+            "uploadGroup([{ batch_id: 'g1', dataset_id: 'd1', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, time: 'opened' },"
+            " { batch_id: 'g2', dataset_id: 'd2', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, time: 'closed' },"
+            " { batch_id: 'r', dataset_id: 'dr', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, cross: ['L'],"
+            " context: [{ name: 'visits', time: 'seen_at' }], disk_words: 'у самій комірці' }], false)"
+        )
+        assert "рівень 9 · час: opened" in tree and "рівень 9 · час: closed" in tree and "ds-time" not in tree  # each its own date
+        assert "у самій комірці · час шару: seen_at" in tree  # a run names its layer's date
         page.click("#add-btn")
         assert page.is_disabled("#role-events")  # nothing picked: no role to confirm
         page.evaluate(
@@ -92,23 +108,34 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
         assert page.evaluate(mirror) == [True, "when"]  # the person's time switch shows it
         page.set_input_files("#file", str(tmp_path / "rows.csv"))
         page.wait_for_function("document.getElementById('role-table').checked", timeout=5000)
-        assert [page.input_value(f) for f in ("#sample", "#geo", "#time", "#categories")] == [""] * 4  # one's own file: none of the set's
+        assert [page.input_value(f) for f in ("#sample", "#geo", "#time", "#categories")] == [
+            "",
+            "",
+            "auto",
+            "",
+        ]  # none of the set's; its date by its values
         assert page.is_disabled("#geo") and page.text_content("#upload-btn") == "Аналізувати"
         page.set_input_files("#file", str(tmp_path / "points.csv"))
         page.wait_for_function("document.getElementById('role-events').checked", timeout=5000)
         assert page.input_value("#geo") == "auto@auto" and page.is_enabled("#role-table")
-        assert page.evaluate(mirror) == [False, ""]
-        page.evaluate("document.body.classList.remove('dev')")  # the person's time switch: ticked, it asks the column
-        assert not page.is_visible("#time-user") and page.input_value("#geo-user") == "auto@auto"  # events: the level asked
+        assert page.evaluate(mirror) == [True, ""]  # the date switch on, the column left to its values
+        page.evaluate("document.body.classList.remove('dev')")  # the person's time switch: on, a column may be named
+        assert page.is_visible("#time-user") and page.get_attribute("#time-user", "placeholder") == "автоматично або назва колонки"
+        assert page.input_value("#geo-user") == "auto@auto"  # events: the level asked
         page.fill("#geo-user", "auto@7")
         assert page.input_value("#geo") == "auto@7"
         page.check("#role-table")
         assert not page.is_visible("#geo-user")
         page.check("#role-events")
+        page.uncheck("#use-time")
+        assert page.input_value("#time") == "" and not page.is_visible("#time-user")  # off: no time column sent
         page.check("#use-time")
-        assert page.input_value("#time") == "timestamp"  # the usual name, to confirm or change
+        assert page.input_value("#time") == "auto"  # on again: picked by its values, no name proposed
         page.fill("#time-user", "when")
         assert page.input_value("#time") == "when"
+        page.fill("#time-user", "")
+        assert page.input_value("#time") == "auto"  # emptied: picked by its values again
+        page.fill("#time-user", "when")
         page.uncheck("#use-time")
         assert page.input_value("#time") == "" and not page.is_visible("#time-user")
         page.check("#role-table")
@@ -147,7 +174,8 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
             "document.querySelector('#batches .ds-loose')?.textContent.includes('points')", timeout=20000
         )  # a layer no run reads, apart
         assert page.is_disabled("#role-events") and not page.is_checked("#role-layer")  # the form reset
-        assert [page.input_value(f) for f in ("#geo", "#where", "#baseline")] == [""] * 3  # the next file starts from the defaults
+        assert [page.input_value(f) for f in ("#geo", "#where", "#baseline", "#time")] == ["", "", "", "auto"]  # the next file: the defaults
+        assert page.is_checked("#use-time")
     (layer,) = engine.ws.list_batches()
     assert (layer["status"], layer["geo"]) == ("LAYER", "auto")
     assert not errors, errors
@@ -204,6 +232,7 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         page.wait_for_selector(".ds-link", timeout=20000)
         page.click(".ds-link")
         assert page.is_visible("#link-drop") and page.is_visible("#link-or")  # one's own file apart from the ready layers
+        assert page.is_visible("#link-time-opt") and page.is_checked("#link-use-time") and page.is_hidden("#link-time-held")  # a new file's date
         assert "CSV, TSV, TXT, Parquet" in page.inner_text("#link-drop") and "CSV, TSV, TXT, Parquet" in page.text_content("#drop")
         assert (page.input_value("#link-counts"), page.input_value("#link-ring")) == (
             "kind=a",
@@ -231,6 +260,7 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         kids = "document.querySelector('#batches .ds-kids')?.textContent.includes('%s')"
         page.wait_for_function(kids % "schools", timeout=20000)  # the run under its base, named by its layer
         settled()
+        page.wait_for_function(kids % f"schools · рівень {RES} · у комірці та шести сусідніх", timeout=20000)  # its level and disk
         page.evaluate("refreshBatches()")
         assert page.locator(".ds-link").count() == 1  # the base alone: neither the run nor the layer
         with page.expect_file_chooser() as chooser:  # an upload's metadata document, from its row: every reading and run at once
@@ -248,11 +278,19 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         page.click(".ds-doc-x")
         page.wait_for_selector(".ds-docs", state="detached", timeout=20000)
         assert not any(b.get("metadata_doc") for b in engine.ws.list_batches())
+        with page.expect_file_chooser() as chooser:  # free text: the dataset's description, no column described and no error
+            page.click(".ds-group[data-upload] .ds-doc >> nth=0")
+        chooser.value.set_files(files=[{"name": "note.txt", "mimeType": "text/plain", "buffer": "Кожен рядок — одна подія.".encode()}])
+        page.wait_for_selector(".ds-docs", timeout=20000)
+        assert page.inner_text("#upload-msg") == "Документ метаданих додано: опис датасету." and "документ · текст" in page.inner_text(".ds-docs")
+        page.click(".ds-doc-x")
+        page.wait_for_selector(".ds-docs", state="detached", timeout=20000)
         (layer,) = [b["upload_id"] for b in engine.ws.list_batches() if b["status"] == "LAYER"]
         page.click(".ds-link")
         page.click("#link-pick summary")
-        assert "уже додано" in page.inner_text(f".link-opt[data-layer='{layer}']")
+        assert "уже додано · у комірці та шести сусідніх" in page.inner_text(f".link-opt[data-layer='{layer}']")  # another disk: another run
         page.click(f".link-opt[data-layer='{layer}']")  # the same layer again: the run exists
+        assert page.is_hidden("#link-time-opt") and page.inner_text("#link-time-held").startswith("Шар без дати")  # stored: its date as is
         page.click("#link-go")
         page.wait_for_function("document.getElementById('upload-msg').textContent.includes('уже є')", timeout=20000)
         page.click(".ds-link")
@@ -484,9 +522,13 @@ def test_the_rail_tree_shows_a_levels_runs_once_and_deletes_with_care(cfg):
         page.evaluate(f"({delete})([__twin[1], __twin[2], __twin[3]])")
         assert page.inner_text("#upload-msg").startswith("Видалено не все: busy")
         page.evaluate(
-            "() => { window.__fail = false; S.batches = __twin; openLink('B-dA'); $('link-counts').value = 'kind=a'; $('link-ring').value = '2'; }"
+            "() => { window.__fail = false; S.batches = __twin; openLink('B-dA'); $('link-counts').value = 'kind=a'; $('link-ring').value = '2'; $('link-time').value = 'seen_at'; }"
         )
         page.evaluate("runLink({ layer: 'L' })")
         page.wait_for_function("$('link-msg').textContent === 'refused'", timeout=10000)
-        assert page.evaluate("[$('link-counts').value, $('link-ring').value]") == ["kind=a", "2"]  # as picked, not reset to the default
+        assert page.evaluate("[$('link-counts').value, $('link-ring').value, $('link-time').value]") == [
+            "kind=a",
+            "2",
+            "seen_at",
+        ]  # as picked, not reset
     assert not errors, errors
