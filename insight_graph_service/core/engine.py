@@ -37,7 +37,7 @@ from graph_query_engine.question import build_catalog
 from graph_query_engine.search import CommittedState, SearchResult, empty_payload, search
 from insight_contracts import EvidencePayload, Insight, Rejection, ZonePlace
 from insight_graph_service.core import geo_views, uploads, verify
-from insight_graph_service.core.batch import admit_insights, annotate_batch, batch_metrics, check_time, pattern_records, series_times
+from insight_graph_service.core.batch import admit_insights, annotate_batch, batch_metrics, pattern_records, series_times
 from insight_graph_service.core.errors import PipelineError
 from insight_graph_service.core.neo4j_mirror import Mirror
 from insight_graph_service.core.settings import Settings
@@ -61,6 +61,7 @@ from subgroup_miner.ingestion import (
 from subgroup_miner.selection import select_insights
 from subgroup_miner.spatial import SpatialError, sac_summary
 from subgroup_miner.spatial_plane import GeoDataset, TableDataset, derive_spatial, drawn_zones
+from subgroup_miner.temporal import check_time
 
 log = logging.getLogger(__name__)
 
@@ -399,7 +400,8 @@ class Engine:
                 selection = auto_levels(path, locator.strip(), self.settings.miner, self.settings.region_levels, where)
             if time:  # a named column over the file's rows (a geo level's points again at VALIDATING); auto picks one
                 assert grid is not None  # parsed above with the time column
-                time, picked = uploads.resolve_time(rows, time, grid, tz, self.settings, locator.strip() if geo else None, table)
+                options = {"locator": locator.strip() if geo else None, "table": table, "categories": categories, "bins": bins}
+                time, picked = uploads.resolve_time(rows, time, grid, tz, self.settings, **options)
         except IngestionError as exc:
             refused = PipelineError(exc.code, str(exc))
         if not path.exists():  # the workspace was reset while the file streamed in or was read
@@ -443,7 +445,6 @@ class Engine:
         if table:  # the geo and the table levels share bins and categories: each applies those it has
             options["strict"] = False
         doc = uploads.upload_doc(self.ws.list_batches(), upload_id) if metadata is None else None  # a new reading takes the upload's
-        kept = {k: v for k, v in {"metadata_doc": doc, "time_selection": picked}.items() if v}
         return [  # the table level leaves the point columns out
             self.submit(
                 path,
@@ -455,7 +456,8 @@ class Engine:
                 count_values=counts if g else (),
                 baseline=baseline if g else None,
                 context_ring=ring,
-                inherited=kept or None,
+                inherited={"metadata_doc": doc} if doc else None,
+                time_selection=picked,
                 **options,
             )
             for g, level in levels
@@ -486,6 +488,7 @@ class Engine:
         context: list[dict[str, str]] | None = None,
         context_ring: int = DEFAULT_RING,
         inherited: dict[str, Any] | None = None,
+        time_selection: dict[str, Any] | None = None,
         warnings: Sequence[str] = (),
         where: str | None = None,
         count_values: Sequence[dict[str, Any]] | None = None,
@@ -503,9 +506,10 @@ class Engine:
         ``geo_levels`` is the ``@auto`` selection, kept as ``profile.geo.levels`` whatever the batch's end; ``locator`` the point
         columns a table level leaves out; ``supersedes`` a dataset or upload id this one replaces (outside the dataset id too);
         ``time``, ``grid`` and ``tz`` a time column, its calendar unit and the zone of its calendar (docs/02_discovery.md §2.10);
-        ``context`` the stored context layers and ``context_ring`` their disk (§2.9); ``inherited`` the record's fields decided
-        before it — what a cross-type run keeps of its target's record, the upload's document a new reading takes, ``time=auto``'s
-        selection — and ``warnings`` what it already says of the run (its layers' time rule; ``uploads.cross_runs``).
+        ``time_selection`` how ``time=auto`` picked the column (``uploads.resolve_time``); ``context`` the stored context
+        layers and ``context_ring`` their disk (§2.9); ``inherited`` what a cross-type run keeps of its target's record (or a
+        new reading of its upload's document) and ``warnings`` what it already says of the run (its layers' time rule;
+        ``uploads.cross_runs``).
         """
         trust = {k: v for k, v in uploads.resolve_dataset_metadata(source, reliability, indicators).items() if v}
         trust |= {k: v for k, v in uploads.resolve_declared_metadata(glossary, metadata)[0].items() if v}
@@ -525,6 +529,7 @@ class Engine:
             **({"locator": locator} if locator else {}),
             **{k: v for k, v in {"where": where, "count_values": list(count_values or ()), "baseline": baseline}.items() if v},
             **({"time": time, "grid": grid, "tz": tz} if time else {}),
+            **({"time_selection": time_selection} if time_selection else {}),
             **({"context": context, "context_ring": context_ring} if context else {}),
             **({"supersedes": supersedes} if supersedes else {}),
             **trust,

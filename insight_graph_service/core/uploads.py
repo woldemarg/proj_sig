@@ -18,17 +18,17 @@ import numpy as np
 from insight_contracts import Condition, Insight, Rejection, wording
 from insight_contracts.text import RELIABILITY
 from insight_contracts.wording import source_column
-from insight_graph_service.core.batch import check_time
 from insight_graph_service.core.errors import PipelineError
 from insight_graph_service.core.settings import Settings
 from insight_graph_service.core.workspace import TERMINAL, Workspace, new_batch_id, utc_now
 from subgroup_miner.config import MinerConfig
 from subgroup_miner.discovery import selector_conditions
 from subgroup_miner.ingestion import (
-    TIME_AUTO,
     IngestionError,
     check_counts,
     parse_baseline,
+    parse_bins,
+    parse_columns,
     parse_indicators,
     parse_ring,
     parse_tz,
@@ -38,9 +38,9 @@ from subgroup_miner.ingestion import (
     read_rows,
     read_times,
     resolve_grid,
-    resolve_time_column,
 )
 from subgroup_miner.spatial import SpatialError, locate_points, parse_geo_levels
+from subgroup_miner.temporal import check_time, resolve_time_column
 
 EMPTY_LEVEL = frozenset({"invalid_schema", "no_numeric_targets", "no_candidates", "no_viable_insights"})  # a level with nothing to mine
 GLOSSARY_VALUE_MAX = 120  # characters of one declared glossary value
@@ -424,36 +424,37 @@ def resolution(record: dict[str, Any]) -> int | None:
 
 
 def resolve_time(
-    rows: Any, time: str, grid: str, tz: str | None, settings: Settings, locator: str | None = None, table: bool = False
+    rows: Any,
+    time: str,
+    grid: str,
+    tz: str | None,
+    settings: Settings,
+    *,
+    locator: str | None = None,
+    table: bool = False,
+    categories: str | None = None,
+    bins: str | None = None,
 ) -> tuple[str | None, dict[str, Any] | None]:
     """An upload's time column (docs/02_discovery.md §2.10) -> (the column, ``time=auto``'s selection). A named column
-    must carry a series of ``grid`` over the file's ``rows`` (``batch.check_time``), else ``invalid_options``; ``auto``
-    picks one (``ingestion.resolve_time_column``) that carries it over the rows each level's series will be of — a geo
-    level's located points (``locator``), every row for a table level (``table``, or no ``locator``) —, so no level
-    refuses it at VALIDATING; the column None when none fits, the selection saying why."""
-
-    def carries(column: str, over: Any) -> None:
-        times = read_times(over, column, tz)
-        check_time(times, column, resolve_grid(times, grid), settings.temporal_min_bins, settings.temporal_max_bins, tz=tz)
-
-    if time != TIME_AUTO:
-        carries(time, rows)
+    must carry a series of ``grid`` over the file's ``rows`` (``temporal.check_time``), else ``invalid_options``;
+    ``auto`` picks one (``temporal.resolve_time_column``) whose series every level carries — over a geo level's located
+    points (``locator``) and over every row for a table level (``table``, or no ``locator``), as VALIDATING checks them —
+    and that ``categories`` and ``bins`` do not name; the column None when none fits, the selection saying why. A
+    ``locator`` that finds no point leaves its levels to refuse the upload."""
+    bounds = settings.temporal_min_bins, settings.temporal_max_bins
+    if time != "auto":
+        times = read_times(rows, time, tz)
+        check_time(times, time, resolve_grid(times, grid), *bounds, tz=tz)
         return time, None
-    frames = []
+    series: list[Any] = [None] if table or not locator else []
     if locator:
         try:
             lat, lon, _ = locate_points(rows, locator)
-        except SpatialError as exc:
-            raise IngestionError("invalid_options", str(exc)) from exc
-        frames.append(rows[np.isfinite(lat) & np.isfinite(lon)])
-    if table or not locator:
-        frames.append(rows)
-
-    def series(column: str) -> None:
-        for over in frames:
-            carries(column, over)
-
-    selection = resolve_time_column(frames[0], series)
+            series.append(np.isfinite(lat) & np.isfinite(lon))
+        except SpatialError:
+            pass
+    taken = {*(parse_columns(categories) if categories else []), *parse_bins(bins)}
+    selection = resolve_time_column(rows, tz, series, grid, bounds, taken)
     return selection["chosen"], selection
 
 
@@ -471,7 +472,7 @@ def store_layer(
     ``LAYER`` record of its own upload — never mined, never in the graph; a cross-type run reads it as a context layer
     (``cross_runs``). ``others``: the mining options sent with it, refused. ``time`` (and ``tz``) name its time column
     and zone: the column is read once for the record's ``span``, what a run's time rule compares (``layer_time``);
-    ``auto`` picks it by its values (``ingestion.resolve_time_column``: no series is checked, a layer has none) and
+    ``auto`` picks it by its values (``temporal.resolve_time_column``: no series is checked, a layer has none) and
     keeps the selection as ``time_selection``. A file without a point is not kept."""
     locator = (geo or "").partition("@")[0].strip()
     if not locator:
@@ -485,7 +486,7 @@ def store_layer(
         points = read_context(layer_name(name, ()), path, locator)[0]
         tz = parse_tz(tz)
         frame = read_file(path)[0] if time else None
-        picked = resolve_time_column(frame) if time == TIME_AUTO else None
+        picked = resolve_time_column(frame, tz) if time == "auto" else None
         time = picked["chosen"] if picked else time
         times = read_times(frame, time, tz) if time else None
     except IngestionError as exc:

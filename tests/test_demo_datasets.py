@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from insight_graph_service.core import uploads
 from insight_graph_service.core.demo import DEMO_DIR, demo_datasets
 from insight_graph_service.server.app import create_app
-from subgroup_miner.ingestion import read_rows, resolve_time_column
+from subgroup_miner.ingestion import read_rows
+from subgroup_miner.temporal import resolve_time_column
 
 
 def test_every_shipped_dataset_is_its_pinned_file_and_names_columns_it_has():
@@ -45,7 +46,9 @@ def test_time_auto_picks_every_shipped_datasets_declared_time_column(engine):
             picked = resolve_time_column(rows)["chosen"]
         else:
             locator = options.get("geo", "").partition("@")[0] or None
-            picked = uploads.resolve_time(rows, "auto", "auto", options.get("tz"), engine.settings, locator, bool(options.get("table")))[0]
+            picked = uploads.resolve_time(
+                rows, "auto", "auto", options.get("tz"), engine.settings, locator=locator, table=bool(options.get("table"))
+            )[0]
         assert picked == options.get("time"), d["key"]
 
 
