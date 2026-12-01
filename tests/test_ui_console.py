@@ -260,7 +260,10 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         kids = "document.querySelector('#batches .ds-kids')?.textContent.includes('%s')"
         page.wait_for_function(kids % "schools", timeout=20000)  # the run under its base, named by its layer
         settled()
-        page.wait_for_function(kids % f"schools · рівень {RES} · у комірці та шести сусідніх", timeout=20000)  # its level and disk
+        sub = "document.querySelector('#batches .ds.layer .ds-sub')"
+        page.wait_for_function(f"{sub}?.textContent === 'рівень {RES} · у комірці та шести сусідніх'", timeout=20000)  # its level and disk
+        shown = f"(() => {{ const n = document.querySelector('#batches .ds.layer .ds-name'), s = {sub}; return [n.textContent, s.scrollHeight <= s.clientHeight + 1]; }})()"
+        assert page.evaluate(shown) == ["schools", True]  # under the layer's own name, on a line of their own: nothing cut
         page.evaluate("refreshBatches()")
         assert page.locator(".ds-link").count() == 1  # the base alone: neither the run nor the layer
         with page.expect_file_chooser() as chooser:  # an upload's metadata document, from its row: every reading and run at once
