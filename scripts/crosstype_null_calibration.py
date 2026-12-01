@@ -8,7 +8,10 @@ least one admitted insight on the layer's band is a family-wise error: the layer
 share of the null's draws that fall below ``MIN_SUPPORT_ROWS`` for each band value's cohort (item 10), replayed with
 the null's own deal (``context.deal``).
 
-    python scripts/crosstype_null_calibration.py [--reps 200] [--no-weights]     # the result in .scratch/results
+    python scripts/crosstype_null_calibration.py [--reps 200] [--no-weights] [--ring R] [--res L]     # the result in .scratch/results
+
+``--res`` builds the fields on another H3 level (7 by default): the same 271 cells around the same place, each a cell
+of that level, so a level's calibration differs from another's by the cells' size alone.
 """
 
 from __future__ import annotations
@@ -30,7 +33,12 @@ from subgroup_miner.context import DEFAULT_RING, NONE_NEARBY, deal, dealt_band
 from subgroup_miner.discovery import build_insights, run_discovery
 from subgroup_miner.ingestion import load_dataset
 
-RES, ORIGIN = 7, h3.latlng_to_cell(48.0, 11.0, 7)  # a neutral place: the calibration is about geometry, not a city
+RES = 7  # the fields' H3 level unless --res names another
+
+
+def origin(res: int) -> str:
+    """The fields' centre cell at ``res``: a neutral place, the calibration is about geometry, not a city."""
+    return str(h3.latlng_to_cell(48.0, 11.0, res))
 
 
 def smooth(cells: list[str], index: dict[str, int], weight: float, rng: np.random.Generator) -> np.ndarray:
@@ -55,9 +63,9 @@ def layer_size(ring: int) -> int:
     return 12 * 7 // (3 * ring * (ring + 1) + 1)
 
 
-def null_field(rng: np.random.Generator, folder: Path, ring: int = DEFAULT_RING) -> tuple[Path, Path, float]:
-    """One repeat's target and layer files and the target metric's Moran's I over its cells."""
-    cells = [str(c) for c in h3.grid_disk(ORIGIN, 9)]
+def null_field(rng: np.random.Generator, folder: Path, ring: int = DEFAULT_RING, res: int = RES) -> tuple[Path, Path, float]:
+    """One repeat's target and layer files, on the cells of ``res``, and the target metric's Moran's I over its cells."""
+    cells = [str(c) for c in h3.grid_disk(origin(res), 9)]
     index = {c: i for i, c in enumerate(cells)}
     weight = rng.uniform(0.0, 0.32)  # Moran's I of the cells about 0–0.7 (0.1 → 0.25, 0.2 → 0.47, 0.3 → 0.67)
     load, mix = smooth(cells, index, weight, rng), smooth(cells, index, weight, rng)
@@ -92,12 +100,12 @@ def support_dropped(loaded: Any, config: MinerConfig, rng: np.random.Generator) 
     return dropped / total if total else 0.0
 
 
-def repeat(seed: int, miner: MinerConfig, config: Any, ring: int = DEFAULT_RING) -> dict[str, Any]:
+def repeat(seed: int, miner: MinerConfig, config: Any, ring: int = DEFAULT_RING, res: int = RES) -> dict[str, Any]:
     """One null repeat: its Moran's I, the admitted insights on the layer's band, the draws dropped for support."""
     rng = np.random.default_rng(seed)
     with tempfile.TemporaryDirectory() as tmp:
-        target, layer, morans_i = null_field(rng, Path(tmp), ring)
-        loaded = load_dataset(target, miner, geo=f"lat,lon@{RES}", context=[("layer", layer, "lat,lon")], context_ring=ring)
+        target, layer, morans_i = null_field(rng, Path(tmp), ring, res)
+        loaded = load_dataset(target, miner, geo=f"lat,lon@{res}", context=[("layer", layer, "lat,lon")], context_ring=ring)
         assert loaded.spatial is not None  # a geo reading
         result = run_discovery(loaded.frame, miner, spatial=loaded.spatial)
         found = build_insights(result, miner, dataset_id="ds", batch_id="b", filename="target.csv")
@@ -129,18 +137,20 @@ def main() -> int:
     parser.add_argument("--reps", type=int, default=200)
     parser.add_argument("--no-weights", action="store_true", help="WEIGHT_BY_EVENTS off (on by default since 2026-11-05)")
     parser.add_argument("--ring", type=int, default=DEFAULT_RING, help="the layer's disk (the default's unless set)")
+    parser.add_argument("--res", type=int, default=RES, help="the fields' H3 level")
     parser.add_argument("--label", default="current")
     args = parser.parse_args()
     config = settings()
     config = replace(config, miner=replace(config.miner, weight_by_events=not args.no_weights))  # the settings' default otherwise
     t0, rows = time.perf_counter(), []
     for seed in range(args.reps):
-        rows.append(repeat(seed, config.miner, config, args.ring))
+        rows.append(repeat(seed, config.miner, config, args.ring, args.res))
         if (seed + 1) % 20 == 0:
             print(f"{seed + 1} repeats: FWER {summarize(rows)['fwer']}, {time.perf_counter() - t0:.0f} s", flush=True)
     result = summarize(rows) | {
         "weights": config.miner.weight_by_events,
         "ring": args.ring,
+        "res": args.res,
         "points": layer_size(args.ring),
         "seconds": round(time.perf_counter() - t0, 1),
         "rows": rows,
