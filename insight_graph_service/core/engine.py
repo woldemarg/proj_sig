@@ -446,7 +446,7 @@ class Engine:
         }
         if table:  # the geo and the table levels share bins and categories: each applies those it has
             options["strict"] = False
-        doc = uploads.upload_doc(self.ws.list_batches(), upload_id) if metadata is None else None  # a new reading takes the upload's
+        doc = uploads.upload_doc(self.ws.list_batches(), upload_id, supersedes) if metadata is None else None  # a new reading takes the upload's
         return [  # the table level leaves the point columns out
             self.submit(
                 path,

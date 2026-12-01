@@ -211,8 +211,8 @@ class Evidence:
         for d in self.datasets:
             if not (doc := d.get("metadata_doc")):
                 continue
-            if text := doc["dataset"].get("description"):
-                about.append(f"- dataset {d['dataset_id']}: {_quoted(text)}")
+            if text := doc["dataset"].get("description"):  # as stored: clipped where it entered (docs/07 §7.4)
+                about.append(f"- dataset {d['dataset_id']}: {_quoted(text, None)}")
             for it in (it for it in self.items if it.provenance["dataset_id"] == d["dataset_id"]):
                 for col in filter(None, (wording.source_column(n, doc["columns"]) for n in _named(it))):
                     if text := doc["columns"][col].get("assistant_context") or doc["columns"][col].get("description"):
@@ -723,9 +723,9 @@ def _named(it: EvidenceItem) -> list[str]:
     return [c.split("=", 1)[0] for c in it.scope] + [s["metric"] for s in it.statistics["shifts"]] + pair
 
 
-def _quoted(text: str) -> str:
-    """A declared value JSON-quoted, clipped at ``CONTEXT_VALUE_MAX`` characters."""
-    return json.dumps(text if len(text) <= CONTEXT_VALUE_MAX else text[: CONTEXT_VALUE_MAX - 1] + "…", ensure_ascii=False)
+def _quoted(text: str, limit: int | None = CONTEXT_VALUE_MAX) -> str:
+    """A declared value JSON-quoted, clipped at ``limit`` characters (None: as it is)."""
+    return json.dumps(text if limit is None or len(text) <= limit else text[: limit - 1] + "…", ensure_ascii=False)
 
 
 DECLARED = (
