@@ -412,10 +412,9 @@ def upload_file(client, name: str, path: Path, geo: str, **data) -> dict[str, An
 
 def cross_run(client, target: str, *layers: str, **options):
     """``POST /api/crosstype`` of ``target`` with ``layers``; the response, its batches finished when accepted. The planted
-    target is read at r7, coarser than the product's gate, so the runs say ``allow_coarse`` as the scripts do, and its
-    dependence fills a school's disk, so they count the layer over the cell and its six neighbours (``ring`` 1) unless
-    the call names a disk."""
-    response = client.post("/api/crosstype", json={"target": target, "layers": list(layers), "allow_coarse": True, "ring": 1, **options})
+    dependence fills a school's disk, so the runs count the layer over the cell and its six neighbours (``ring`` 1)
+    unless the call names a disk."""
+    response = client.post("/api/crosstype", json={"target": target, "layers": list(layers), "ring": 1, **options})
     if response.status_code == 202:
         for batch in response.json()["levels"].values():
             wait_batch(client, batch, timeout=300)
@@ -616,13 +615,11 @@ def test_cross_state_marks_a_run_whose_layer_is_gone_and_counts_a_layers_runs():
     assert uploads.cross_state(batches) == state and "stale" not in batches[3]  # a function of the registry: nothing written
 
 
-def test_cross_runs_inherits_only_the_keys_the_target_has_and_warns_on_a_coarse_level(engine, tmp_path):
+def test_cross_runs_inherits_only_the_keys_the_target_has_on_the_targets_finest_level(engine, tmp_path):
     """A run of one layer reads the target's finest level on one disk and keeps the target's per-type counters and
-    baseline only where its record holds them; an empty ``count_values`` asks for none. A level coarser than
-    ``LINK_MIN_LEVEL`` is refused — the console's gate is the API's — unless ``allow_coarse`` (scripts and eval), then
-    named in the run's warnings; the registry offers a link only on an upload's finest mined level not coarser than it
-    (``linkable``: the console's *+ Додати шар*) — READY, or none of its findings admitted alone —, never on a
-    run."""
+    baseline only where its record holds them; an empty ``count_values`` asks for none. Any level is linked, r7 as r8,
+    with no word about its level; the registry offers a link on an upload's finest mined level, whatever it is
+    (``linkable``: the console's *+ Додати шар*) — READY, or none of its findings admitted alone —, never on a run."""
     target, context = planted(tmp_path)
     plain = tmp_path / "plain.csv"
     pd.read_csv(target).iloc[:-1].to_csv(plain, index=False)  # other bytes: another upload
@@ -632,8 +629,6 @@ def test_cross_runs_inherits_only_the_keys_the_target_has_and_warns_on_a_coarse_
         b = upload_file(client, "schools.csv", context, "lat,lon", layer="true")["upload_id"]
         asked: list[tuple[tuple[str, str], dict[str, Any]]] = [((a, b), {}), ((a, b), {"levels": [RES], "count_values": ""}), ((p, b), {})]
         kept, coarse, bare = (engine.ws.load_batch(cross_run(client, *pair, **options).json()["batch_id"]) for pair, options in asked)
-        refused = cross_run(client, p, b, allow_coarse=False)  # the product's gate: r7 is coarser than r8
-        assert refused.status_code == 400 and f"coarser than r{uploads.LINK_MIN_LEVEL}" in refused.json()["detail"], refused.text
     assert ([c["value"] for c in kept["count_values"]], kept["baseline"], kept["level"], kept["context_ring"], kept["cross"]) == (
         ["a"],
         "zone",
@@ -642,14 +637,13 @@ def test_cross_runs_inherits_only_the_keys_the_target_has_and_warns_on_a_coarse_
         [b],
     )
     assert "count_values" not in coarse and coarse["baseline"] == "zone" and "count_values" not in bare and "baseline" not in bare
-    words = f"coarser than r{uploads.LINK_MIN_LEVEL}"
-    assert [any(words in w for w in r.get("warnings", ())) for r in (kept, coarse, bare)] == [False, True, True]
+    assert coarse["level"] == bare["level"] == str(RES)
     level = lambda bid, upload, r, status="READY", **x: {"batch_id": bid, "upload_id": upload, "geo": f"lat,lon@{r}", "status": status, **x}  # noqa: E731
     registry = [
         *(level("a9", "up-a", 9), level("a7", "up-a", 7), level("run", "up-a", 9, cross=["up-l"]), level("k7", "up-k", 7)),
         *(level("q9", "up-q", 9, "FAILED", error={"code": "no_viable_insights"}), level("n9", "up-n", 9, "FAILED", error={"code": "no_candidates"})),
     ]
-    assert sorted(b for b, s in uploads.cross_state(registry).items() if s.get("linkable")) == ["a9", "q9"]
+    assert sorted(b for b, s in uploads.cross_state(registry).items() if s.get("linkable")) == ["a9", "k7", "q9"]  # k7: its finest
 
 
 def test_a_run_asked_from_a_reading_takes_that_record_never_a_repeats_or_the_levels_latest(engine, tmp_path):

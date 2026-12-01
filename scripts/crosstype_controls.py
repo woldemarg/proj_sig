@@ -70,7 +70,7 @@ def run(
     own = upload_all(engine, target, **options)
     kept = upload_all(engine, layer, geo="lat,lon", layer=True)[0]["upload_id"]
     t0 = time.perf_counter()
-    (asked,) = engine.cross(own[0]["upload_id"], [kept], ring=ring, allow_coarse=True)  # eval: any level
+    (asked,) = engine.cross(own[0]["upload_id"], [kept], ring=ring)  # its finest level
     out = summary(
         engine,
         engine.process(asked["batch_id"]),

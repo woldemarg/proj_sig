@@ -50,9 +50,6 @@ SOURCE_MAX_CHARS = 120  # characters of a declared source
 # context files of one upload, one forced band each (docs/02_discovery.md §2.9): a third multiplies the Bonferroni family,
 # fills the validation budget with context cohorts and, on a wide table, empties the 3-conjunctions (spec §14.6)
 MAX_CONTEXT_LAYERS = 2
-# a layer link coarser than this H3 level is warned of, and the console offers none: a zone this wide already holds
-# different places (concept §9); preliminary, the spike #281 may move it
-LINK_MIN_LEVEL = 8
 TRUST_FIELDS = ("source", "reliability", "indicators", "user_glossary", "metadata_doc")  # what a cross-type run keeps of its target
 _FIELD = re.compile(r"([A-Za-z][\w ()/.-]{0,40}):\s*(.*)$")  # "Key: value" (a key of at most 41 characters)
 
@@ -582,7 +579,6 @@ def cross_runs(
     layer_where: dict[str, str] | None = None,
     count_values: str | None = None,
     baseline: str | None = None,
-    allow_coarse: bool = False,
 ) -> list[dict[str, Any]]:
     """A cross-type run of two stored uploads (docs/02_discovery.md §2.9): ``target``'s levels read again from its stored
     file with one layer (another upload, mined or ``LAYER``) as its context — a copy of its stored file, so deleting
@@ -590,9 +586,8 @@ def cross_runs(
     the dataset id of the reading the run is asked from (the card's): that record's options and trust, not the
     level's latest. The levels: ``levels`` when given (each one of the target's), otherwise the target's finest — a
     layer is counted from its points on the target's grid, so the levels a mined layer was read at say nothing about
-    the run —, each read from its latest processed record, never a repeat's (``SKIPPED``). A level coarser
-    than ``LINK_MIN_LEVEL`` is refused unless ``allow_coarse`` (scripts and eval; the console never sets it), then named
-    in the run's warnings. One ``Engine.submit`` keyword set per level, finest first: the level's own record's options
+    the run —, each read from its latest processed record, never a repeat's (``SKIPPED``). One ``Engine.submit``
+    keyword set per level, finest first: the level's own record's options
     and trust, ``cross`` naming the layer's upload, the context entry's time rule (``layer_time``) and, for a target
     with a time column, a warning for an event layer (``time_warning``): read as static over its whole span. ``align``
     ``span`` counts an event layer's events within the target's span only (its own reading's time record) — the
@@ -639,11 +634,6 @@ def cross_runs(
     if missing := sorted(chosen - set(own)):
         raise PipelineError("invalid_options", f"levels {missing} are not levels of {target} ({sorted(own, reverse=True)})")
     chosen = chosen or {max(own)}  # the target's finest
-    if (coarse := sorted(r for r in chosen if r < LINK_MIN_LEVEL)) and not allow_coarse:
-        raise PipelineError(
-            "invalid_options",
-            f"levels {coarse} are coarser than r{LINK_MIN_LEVEL}: a zone this wide already holds different places (allow_coarse runs them)",
-        )
     picked = [own[r] for r in sorted(chosen, reverse=True)]  # the records the runs read, finest first
     try:  # asked for the run, checked as an upload checks them: the target's rows, its reading's filter
         rows = read_rows(Path(picked[0]["source_path"]), picked[0].get("where")) if (count_values or "").strip() else None
@@ -688,9 +678,7 @@ def cross_runs(
                 "context": context,
                 "context_ring": ring,
                 "inherited": inherited,
-                "warnings": warnings
-                + [f"r{r}: a layer link coarser than r{LINK_MIN_LEVEL}; a zone this wide already holds different places, a link on it is preliminary"]
-                * (r < LINK_MIN_LEVEL),
+                "warnings": warnings,
             }
         )
     return runs
@@ -709,7 +697,7 @@ def cross_state(batches: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """What the registry says of cross-type runs and their layers, by batch id: a run naming an upload no record holds is
     ``stale`` — ``{layers, reason}``, ``superseded`` when a stored version names that upload, else ``deleted`` —, and
     every record of an upload a run reads as a layer counts those runs (``layer_of``); an upload's finest geo level, mined
-    — READY, or none of its findings admitted alone — and not coarser than ``LINK_MIN_LEVEL``, can take a layer (``linkable``: the console's *+ Додати шар*, a run of
+    — READY, or none of its findings admitted alone —, can take a layer (``linkable``: the console's *+ Додати шар*, a run of
     that level, ``cross_runs``'s default); a run reading a hidden layer names it (``hidden_by``). Read off the registry, never
     stored: a deletion rolled back leaves no mark, and the run, which holds copies of its layers, stays whole and
     reproducible (docs/06_graph_and_storage.md §6.8)."""
@@ -732,7 +720,7 @@ def cross_state(batches: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if n := runs.get(b.get("upload_id")):
             out.setdefault(b["batch_id"], {})["layer_of"] = n
         mined = b.get("status") == "READY" or (b.get("error") or {}).get("code") == "no_viable_insights"  # read, mined: a layer may add
-        if mined and "upload_id" in b and "cross" not in b and LINK_MIN_LEVEL <= (resolution(b) or -1) == finest.get(b["upload_id"]):
+        if mined and "upload_id" in b and "cross" not in b and finest.get(b["upload_id"], -1) == resolution(b):
             out.setdefault(b["batch_id"], {})["linkable"] = True
     return out
 
