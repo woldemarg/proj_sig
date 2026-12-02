@@ -91,7 +91,7 @@ details.adv[open] > summary { margin-bottom: 8px; }
 .rail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; } .rail-actions .btn { flex: 1 1 auto; }
 .msg { font-size: 13px; margin-top: 8px; color: var(--ink-2); } .msg.err { color: var(--bad); } .msg:empty { display: none; }
 .rail-list { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 20px; }
-.ds-group { padding: 4px 0; border-bottom: 1px solid var(--line); } .ds-group:last-child { border-bottom: 0; }
+.ds-group { padding: 8px 0 10px; border-bottom: 1px solid var(--line); } .ds-group:last-child { border-bottom: 0; }
 .ds-group-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 2px; }
 .ds-loose .ds-group-head .ds-name { font-size: 12px; font-weight: 600; color: var(--muted); }
 .ds { position: relative; padding: 6px 8px; border-radius: var(--r-sm); transition: background .12s; }
@@ -110,9 +110,10 @@ details.adv[open] > summary { margin-bottom: 8px; }
 .ds-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); cursor: pointer; }
 .ds-icon:hover { background: var(--sunken); color: var(--ink); } .ds-del:hover { background: var(--bad-soft); color: var(--bad); }
 .ds-icon:disabled { opacity: .4; cursor: not-allowed; } .ds-icon:disabled:hover { background: transparent; color: var(--muted); }
-@media (hover: hover) { .ds-del { opacity: 0; } .ds:hover .ds-del, .ds:focus-within .ds-del, .ds-group-head:hover .ds-del, .ds-group-head:focus-within .ds-del { opacity: 1; } }  /* a destructive action: shown on the row it acts on */
-.ds-link { display: block; margin: 2px 0; padding: 5px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
-.ds-link:hover { background: var(--accent-soft); }
+@media (hover: hover) { .ds-del, .ds-doc-x { opacity: 0; } .ds:hover .ds-del, .ds:focus-within .ds-del, .ds-group-head:hover .ds-del, .ds-group-head:focus-within .ds-del, .ds-docs:hover .ds-doc-x, .ds-docs:focus-within .ds-doc-x { opacity: 1; } }  /* a destructive action: shown on the row it acts on */
+.ds-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px 8px; }  /* what the upload takes as a whole */
+.ds-act { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: var(--r-xs); background: transparent; color: var(--accent); font: inherit; font-size: 12px; font-weight: 560; cursor: pointer; white-space: nowrap; }
+.ds-act:hover:not(:disabled) { background: var(--accent-soft); border-color: transparent; } .ds-act:disabled { opacity: .4; cursor: not-allowed; }
 #link-dialog, #upload-dialog, #ads-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
 #upload-dialog { width: min(480px, calc(100vw - 32px)); overflow-y: auto; } #ads-dialog { width: min(560px, calc(100vw - 32px)); overflow-y: auto; }
 #link-dialog::backdrop, #upload-dialog::backdrop, #ads-dialog::backdrop { background: rgba(10, 12, 20, .45); }
@@ -126,7 +127,7 @@ details.adv[open] > summary { margin-bottom: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--r-xs); font-size: 11.5px; font-weight: 620; background: var(--sunken); color: var(--ink-2); white-space: nowrap; }
 .chip.ok { background: var(--ok-soft); color: var(--ok); } .chip.bad { background: var(--bad-soft); color: var(--bad); }
 .ds-src { margin-top: 6px; }
-.ds-time { margin: 0; padding: 0 8px 4px; } .ds-sub { padding: 0 0 2px 22px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }  /* under the name, past the glyph */ .ds-docs { display: flex; align-items: center; gap: 2px; margin: 0; padding: 0 8px 4px; } .ds-doc-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: var(--r-xs); } .ds-doc-x:hover:not(:disabled) { color: var(--bad); background: var(--bad-soft); } .ds-doc-x:disabled { opacity: .4; cursor: default; }
+.ds-time { margin: 0; padding: 0 8px 4px; } .ds-sub { padding: 0 0 2px 22px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }  /* under the name, past the glyph */ .ds-docs { display: flex; align-items: center; gap: 6px; padding: 0 8px 8px; } .ds-docs .ds-doc-x { margin-left: auto; } .ds-doc-x:hover:not(:disabled) { background: var(--bad-soft); color: var(--bad); }
 .chip.warn { background: var(--warn-soft); color: var(--warn); } .chip.run { background: var(--accent-soft); color: var(--accent); }
 .progress { height: 4px; border-radius: 99px; background: var(--sunken); overflow: hidden; margin-top: 6px; }
 .progress > i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .5s; }

@@ -52,7 +52,6 @@ const ICON = {
   eye: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
   bin: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
-  doc: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6v18h12V7l-4-4z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
   layer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg>',
 };
 
@@ -124,15 +123,15 @@ const binOf = (ids, name, busy, title, layer = "") =>  // a bin for one dataset,
   `title="${busy ? "Іде обробка: видалення відхиляється, доки вона не скінчиться" : title}"${busy ? " disabled" : ""}>${ICON.bin}</button>`;
 
 function uploadDoc(levels, busy) {
-  /* an upload's metadata document, one for all its readings: [the button that adds or replaces it, its chip with ×] */
+  /* an upload's metadata document, one for all its readings: [the action that adds one (a new one replaces it), its line with a bin] */
   const ready = levels.filter((b) => b.status === "READY"), docs = ready.map((b) => S.datasets[b.dataset_id] || {});
   if (!ready.length || !ready[0].upload_id) return ["", ""];
   const up = esc(ready[0].upload_id), n = Math.max(0, ...docs.map((t) => t.metadata_columns || 0)), about = docs.map((t) => t.about).find(Boolean);
-  const off = busy ? " disabled" : "", has = n > 0 || !!about, kind = n ? plural(n, "колонка", "колонки", "колонок") : "текст";  // free text: a description
-  const button = `<button type="button" class="ds-doc ds-icon" data-doc="${up}"${off} aria-label="${has ? "Замінити документ метаданих" : "Додати документ метаданих"}" ` +
-    `title="${busy ? "Іде обробка: зачекайте" : has ? "Замінити документ метаданих" : "Додати документ метаданих (.md, .txt): опис датасету й колонок для відповідей"}">${ICON.doc}</button>`;
-  const line = has ? `<div class="ds-src ds-docs">${chip("", `документ · ${kind}`, about || "Документ метаданих: довідка про колонки для відповідей")}` +
-    `<button type="button" class="ds-doc-x" data-doc-clear="${up}"${off} aria-label="Прибрати документ метаданих" title="${busy ? "Іде обробка: зачекайте" : "Прибрати документ метаданих"}">×</button></div>` : "";
+  const off = busy ? " disabled" : "", wait = "Іде обробка: зачекайте", has = n > 0 || !!about, kind = n ? plural(n, "колонка", "колонки", "колонок") : "текст";  // free text: a description
+  const button = `<button type="button" class="ds-act ds-doc" data-doc="${up}"${off} ` +
+    `title="${busy ? wait : `Опис датасету й колонок (.md, .txt) для відповідей${has ? "; замінює наявний документ" : ""}`}">+ Додати документ</button>`;
+  const line = has ? `<div class="ds-docs">${chip("", `документ · ${kind}`, about || "Документ метаданих: довідка про колонки для відповідей")}` +
+    `<button type="button" class="ds-doc-x ds-icon" data-doc-clear="${up}"${off} aria-label="Прибрати документ метаданих" title="${busy ? wait : "Прибрати документ метаданих"}">${ICON.bin}</button></div>` : "";
   return [button, line];
 }
 
@@ -158,8 +157,8 @@ function uploadTime(levels) {
 }
 
 function uploadGroup(cards, busy) {
-  /* an upload as a tree: its levels under its name (one level is the upload's row), each level's layer runs under it,
-     *+ Додати шар* once under the whole upload, run on its finest mined map */
+  /* an upload as a tree: its name (one level is the upload's row), then what it takes as a whole — *+ Додати шар*, run on
+     its finest mined map, and its document, listed below —, then its levels, each level's layer runs under it */
   const levels = cards.filter((b) => !b.cross), runs = cards.filter((b) => b.cross);
   const ready = levels.filter((b) => b.status === "READY").length, neutral = (b) => ready > 0 && emptyLevel(b);
   const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable);  // finest first
@@ -175,12 +174,13 @@ function uploadGroup(cards, busy) {
   const name = titleOf(lead) + (lead.where ? ` · ${lead.where}` : "");
   const split = new Set(levels.map((b) => b.time || "")).size > 1;  // a reading with another date column: each level names its own
   const [doc, docLine] = uploadDoc(levels, busy), timeLine = split ? "" : uploadTime(levels);
+  const link = host ? `<button type="button" class="ds-act ds-link" data-link="${esc(host.batch_id)}">+ Додати шар</button>` : "";  // uploads.cross_state
+  const acts = (link || doc ? `<div class="ds-acts">${link}${doc}</div>` : "") + docLine;
   const whole = levels.length > 1 ? binOf([...levels, ...astray].map((b) => b.dataset_id || b.batch_id), name, busy, "Прибрати з бази знань увесь файл: усі його рівні й шари") : "";
-  const body = levels.length === 1 ? dsRow(levels[0], datasetName(levels[0]), busy, { tools: doc }) + timeLine + docLine + under(levels[0])
-    : `<div class="ds-group-head"><span class="ds-name">${esc(name)}</span>${doc}${whole}</div>` + timeLine + docLine +
+  const body = levels.length === 1 ? dsRow(levels[0], datasetName(levels[0]), busy) + acts + timeLine + under(levels[0])
+    : `<div class="ds-group-head"><span class="ds-name">${esc(name)}</span>${whole}</div>` + acts + timeLine +
       (levels.length ? `<div class="ds-kids">${levels.map((b) => dsRow(b, (geoLevel(b) ? `мапа · рівень ${b.level}` : "таблиця") + (split ? ` · час: ${b.time || "без дати"}` : ""), busy, { neutral: neutral(b) }) + under(b)).join("")}</div>` : "");
-  const add = host ? `<button type="button" class="ds-link" data-link="${esc(host.batch_id)}">+ Додати шар</button>` : "";  // uploads.cross_state
-  return `<div class="ds-group" data-upload="${esc(lead.upload_id)}">${body}${astray.length ? `<div class="ds-kids">${astray.map(layer).join("")}</div>` : ""}${add}</div>`;
+  return `<div class="ds-group" data-upload="${esc(lead.upload_id)}">${body}${astray.length ? `<div class="ds-kids">${astray.map(layer).join("")}</div>` : ""}</div>`;
 }
 
 function renderTree(cards, busy) {

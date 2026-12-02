@@ -97,15 +97,15 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
         assert "рівень 9 · час: opened" in tree and "рівень 9 · час: closed" in tree and "ds-time" not in tree  # each its own date
         assert "у самій комірці · час шару: seen_at" in tree  # a run names its layer's date
         assert 'class="ds-sub" data-dev' in tree and "data-dev" in page.evaluate("uploadTime([{ time: 'when' }])")  # the developer's lines
-        group = page.evaluate(  # two levels, a run on the finest: the run under its level, *+ Додати шар* once under the upload
+        group = page.evaluate(  # two levels, a run on the finest: under the name one row of actions, the run under its level
             "(() => { const d = document.createElement('div'); d.innerHTML = uploadGroup(["
             " { batch_id: 'a', dataset_id: 'da', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, linkable: true },"
             " { batch_id: 'b', dataset_id: 'db', upload_id: 'u', filename: 'f.csv', level: '7', status: 'READY', metrics: {} },"
             " { batch_id: 'r', dataset_id: 'dr', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, cross: ['L'] }], false);"
-            " const g = d.firstElementChild; return [g.lastElementChild.className, g.lastElementChild.dataset.link,"
-            " g.querySelectorAll('.ds-link').length, !!g.querySelector('.ds-kids .ds-kids .ds.layer')]; })()"
+            " const g = d.firstElementChild, acts = g.children[1]; return [acts.className, acts.querySelector('.ds-link').dataset.link,"
+            " acts.querySelector('.ds-doc').textContent, g.querySelectorAll('.ds-link').length, !!g.querySelector('.ds-kids .ds-kids .ds.layer')]; })()"
         )
-        assert group == ["ds-link", "a", 1, True]
+        assert group == ["ds-acts", "a", "+ Додати документ", 1, True]
         page.click("#add-btn")
         assert page.is_disabled("#role-events")  # nothing picked: no role to confirm
         page.evaluate(
