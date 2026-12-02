@@ -51,7 +51,7 @@ Docs-only changes (`docs/`, `README.md`, `AGENTS.md`, the packages' `README.md`)
 | `docs/` | the specification in `docs/current_docs/`: eleven chapters read in pipeline order, the architecture chapter and the trust chapter (`docs/README.md` is the reading guide; `11_reference.md` holds the glossary, parameters and formula index) |
 | `docs/init_concepts/` | the theory documents the project started from; read-only |
 | `.github/` | CI (`workflows/ci.yml`: the gate's stages, CodeQL, the images' Trivy scan; no CD) and `dependabot.yml` (weekly grouped updates into `develop`); `.gitleaksignore` holds the triaged gitleaks false positives |
-| `.claude/skills/` | the repository's agent skills (open `SKILL.md` format): `sig-review` |
+| `.claude/skills/` | the repository's agent skills (open `SKILL.md` format): `sig-review`, `ub-mode`, `milestone-run` |
 | `scripts/check.py` | the quality gate (Rule 0): the stages CI runs |
 | `scripts/compose_check.py` | the Docker check: builds and starts the suite on its own volumes and ports, runs the workflow through the console (`--tests`: the types and tests stages inside the image; `--fresh`: clean room) |
 | `scripts/dev.py` | host development: console, graph service and narrator on one port, routed as `nginx.conf` routes them |
