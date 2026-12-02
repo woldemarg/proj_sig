@@ -1,8 +1,10 @@
-"""The texts of an ADS task: the task (the zone's insights as established facts, the rules a figure follows, the guidance),
-the dictionary of the tables and the uploader's column documents (what ADS reads as domain knowledge), and the final
-report's methodology. Each fact once. The task carries what an answer depends on: ADS never trims it and every node
-of it reads it, while a document can be trimmed or refused and its synthesis never sees one. The dictionary says what
-each file is. Pure functions, no I/O."""
+"""The texts of an ADS task: the task (the question, the rules a figure follows, the insights as established facts with
+the legend they need, the rules of the work), the dictionary of the tables and the uploader's column documents (what
+ADS reads as domain knowledge), and the final report's methodology. Each fact once, and of the legend only what the
+insights sent use. The task carries what an answer depends on: ADS never trims it, and its planner, its checks and its
+report writer read it whole, while a document can be trimmed or refused and its synthesis never sees one. Its code
+writer reads no task, only the step its planner hands it: a rule a figure follows is a line the planner can copy whole.
+The dictionary says what each file is. Pure functions, no I/O."""
 
 from __future__ import annotations
 
@@ -19,67 +21,113 @@ METADATA_MD = "metadata.md"  # ADS's domain knowledge: the tables' columns as th
 CRED_RANK = {1: 0, 2: 1, 6: 2, 5: 3}  # credibility, best first: confirmed, unconfirmed, no other source, contradicted
 FIT_RANK = {"inside": 0, "concentrated": 1, "map-wide": 2, None: 3, "few": 4, "elsewhere": 5}  # None: a level the zone does not weigh
 ZONE_OWN = ("inside", "concentrated")  # the fits that make an insight the zone's own: insight_contracts.ZONE_OWN, copied (no import)
+UNPLACED = "place not measured"  # the line of an insight in a zone that does not weigh its level
 
+# SIG's terms: what marks one in a condition or a metric's name (underscores read as spaces), and its meaning. A task
+# tells only the terms its insights use.
 SIG_TERMS = (
-    "points = events in the cell; share_<column>_<value> = share of the cell's events with that value; count_<column>_<value> = "
-    "their number; <column>_mode = the cell's most frequent value; <column>_median = the median of the cell's events; <time>_late_share "
-    "(read 'timestamp late share') = share of the cell's events in the second half of the data's period, not a time of day; "
-    "<time>_active_days = number of different days with events in the cell; neighbours_<counter>_band q1…q4 = quartile of the counter summed over the six "
-    "neighbours; lisa_points = local Moran class of event counts (hot spot, cold spot, high outlier, low outlier, no cluster); "
-    "context_<layer>_band = none nearby, or the quantile of context points the layer's table line counts per cell; shift = the subgroup's median against the map's median "
-    "in robust sd"
+    (r"\bpoints\b", "points = events in the cell"),
+    (r"(?<!late )\bshare\b", "share_<column>_<value> = share of the cell's events with that value"),
+    (r"\bcount\b", "count_<column>_<value> = number of the cell's events with that value"),
+    (r"\bmode\b", "<column>_mode = the cell's most frequent value"),
+    (r"\bmedian\b", "<column>_median = the median of the cell's events"),
+    (
+        r"\blate share\b",
+        "<time>_late_share (read 'timestamp late share') = share of the cell's events in the second half of the data's period, not a time of day",
+    ),
+    (r"\bactive days\b", "<time>_active_days = number of different days with events in the cell"),
+    (r"\bneighbours\b", "neighbours_<counter>_band q1…q4 = quartile of the counter summed over the six neighbours"),
+    (r"\blisa\b", "lisa_points = local Moran class of event counts (hot spot, cold spot, high outlier, low outlier, no cluster)"),
+    (r"\bcontext\b", "context_<layer>_band = none nearby, or the quantile of context points the layer's table line counts per cell"),
+)
+# How an insight lies in a zone, by the first word of its line there. A task tells only the classes its insights have.
+FIT_WORDS = {
+    "inside": "almost wholly in the zone, and rarer than the map outside it",
+    "concentrated": "partly in the zone, but at least 1.5 times denser there than on the whole map, beyond chance",
+    "map-wide": "in the zone at about the map's rate: it holds there as everywhere and is no trait of the zone",
+    "few": "too few of its events in the zone to tell",
+    "elsewhere": "rarer in the zone than on the map: it describes other places",
+    "outside": "none of its events in the zone",
+    UNPLACED: "an insight of a table level the map does not place",
+}
+FIGURED = ("inside", "concentrated", "map-wide", "elsewhere")  # the classes whose line carries the three figures; the others have nothing to weigh
+
+LEGEND = (
+    "A separate statistical system (SIG) mined these very tables and validated what it found (bootstrap stability and a "
+    "multiple-testing correction). Each insight O# below is its result for this dataset: a given fact, with its figures.",
+    "- `cells where` is the condition that selects a set of H3 map cells at the insight's own H3 level (for the base layer: the "
+    "finest h3_r column); SIG's row is a cell with its events, not an event.",
+    "- `established` is how a per-cell metric in those cells differs from the whole map, written 'median a vs b overall': their "
+    "median against the map's, the shift in robust standard deviations (sd). sd is the unit of the shift, not of a median.",
+)
+NO_RECOMPUTE = (
+    "Do not recompute or check an insight, its medians, its sd or its cell condition, in any step: the per-cell features behind "
+    "them (neighbour bands, LISA classes, per-cell shares) are not columns of the tables, so a recomputation would only produce a "
+    "different, wrong number."
+)
+NAVIGATE = (
+    "Use the insights as navigation: they tell you which event types, places and conditions deserve attention. Spend your steps on "
+    "what the question asks and the insights do not already state."
 )
 
-# What an insight is and how to read it, ahead of the user's question (the query is the part ADS never trims)
-IN_ZONE = (
-    "- The line after the id says, for each zone of the question, how the insight lies in it over its located events: `inside` (almost wholly "
-    "in the zone, and rarer than the map outside it), `concentrated` (partly in it, but at least 1.5 times denser there than on the whole map, "
-    "beyond chance), `map-wide` (in the zone at about the map's rate: it holds there as everywhere and is no trait of the zone), `few` (too "
-    "few of its events in the zone to tell), `elsewhere` (rarer in the zone than on the map: it describes other places) or `outside`; then "
-    "the share of its events in the zone, the share of the zone's events it holds, and its rate there against the map's (x1 = as on the whole "
-    "map). `place not measured`: an insight of a table level the map does not place. Zones may overlap: an insight in several overlapping "
-    "zones may lie in their common part only.\n"
-)
-INSIGHT_PRIMER = f"""Read this first: established insights about this dataset.
 
-Before this task a separate statistical system (SIG) mined these very tables and validated what it found (bootstrap stability and a multiple-testing correction). Each insight O# below is a result already computed and validated for this dataset, not a suggestion.
-
-How to read an insight:
-- `cells where` is the condition that selects a set of H3 map cells at the insight's own H3 level (for the base layer: the finest h3_r column); SIG's row is a cell with its events, not an event.
-- `established` is how a per-cell metric in those cells differs from the whole map: the subgroup's median against the map's median, in robust standard deviations (sd).
-{{in_zone}}- `trust` is how far the insight's source is confirmed: the source's reliability, whether another source confirms or contradicts the insight (credibility), and the record's integrity. It is separate from the statistics.
-- SIG's terms: {SIG_TERMS}.
-
-Rules for the insights:
-1. They are computed and validated. Do not verify, test, reproduce, re-derive or recompute an insight, its medians, its sd or its cell condition; no step of your plan may have that purpose. The per-cell features behind them (neighbour bands, LISA classes, per-cell shares) are not columns of the tables, so a recomputation would only produce a different, wrong number.
-2. Use them as navigation: they tell you which event types, places and conditions deserve attention. Spend your steps on what the question asks and the insights do not already state.
-3. In the report cite an insight by its id and quote its numbers exactly as given, next to your own figures. An insight whose `trust` line says another source contradicts it is contested: say so when you cite it.
-
-"""
+def _places(findings: list[dict[str, Any]]) -> set[str]:
+    """The classes the insights' lines have, over every asked zone."""
+    return {_place_label(p) for it in findings for p in it["places"].values()}
 
 
-def build_guidance(zoned: bool, layered: bool) -> str:
-    """The task's closing guidance; its zone sentences only when the question asks about zones, its layer rule only with a
-    context layer."""
-    return (
-        "\n\nGuidance:\n- Answer the question with your own computations on the tables."
-        + "\n- The insights are computed: quote those that bear on the question by id with their numbers, and add what they do not state "
-        f"(dates, counts{' in the zone' if zoned else ''}, breakdowns).\n"
-        "- End the report with one section 'Established insights'. List only the insights that bear on the question (their condition or "
-        f"metric is what the question asks about){', the ones inside or concentrated in a zone first. For each give its id and how it lies in each zone' if zoned else '. For each give its id'}, "
-        "copy its 'established' lines word for word (a median pair reads 'median a vs b overall'; sd is the unit of the shift, not of a "
-        "median), and add one sentence on what it adds to your own figures. When no insight bears on the question, say so in one sentence."
-        + (
-            " An insight map-wide in a zone holds there as everywhere: say so, never present it as a trait of that zone; one elsewhere or outside"
-            " a zone describes other places than that zone. An insight inside or concentrated in several zones is what they share; one in a"
-            " single zone sets it apart."
-            if zoned
+def terms_used(findings: list[dict[str, Any]]) -> list[str]:
+    """The meanings of SIG's terms that the insights' conditions and metric names use, in the terms' order. A shift's own
+    words past its name (``(median a vs b overall)``) are no term."""
+    said = " ; ".join(" ; ".join([it["scope"], *(s.rsplit(" (median ", 1)[0] for s in it["shift"])]) for it in findings).replace("_", " ")
+    return [meaning for mark, meaning in SIG_TERMS if re.search(mark, said, re.IGNORECASE)]
+
+
+def build_legend(findings: list[dict[str, Any]], focus: list[str]) -> str:
+    """How to read the insights sent: what an insight is, then only the classes, the trust line and the terms they have."""
+    lines = list(LEGEND)
+    if places := _places(findings):
+        told = "; ".join(f"`{fit}` = {words}" for fit, words in FIT_WORDS.items() if fit in places)
+        figures = (
+            " The figures are the share of its events in the zone, the share of the zone's events it holds, and its rate there against "
+            "the map's (x1 = as on the whole map)."
+            if places & set(FIGURED)
             else ""
         )
-        + f"\n- Report figures for groups of cells{_groups(zoned, layered)}, not tables of raw cell ids"
-        + ("; never sum a layer's count over event rows." if layered else ".")
-        + (" A question about several zones gives each zone's figures side by side." if zoned else "")
+        overlap = " Zones may overlap: an insight in several overlapping zones may lie in their common part only." if len(focus) > 1 else ""
+        lines.append(
+            f"- The line after the id says how the insight lies in each zone of the question, over its located events: {told}.{figures}{overlap}"
+        )
+    if any(it.get("trust") for it in findings):
+        lines.append(
+            "- `trust` is how far the insight's source is confirmed: the source's reliability, whether another source confirms or "
+            "contradicts the insight (credibility), and the record's integrity. It is separate from the statistics. An insight whose "
+            "`trust` line says another source contradicts it is contested: say so when you cite it."
+        )
+    if terms := terms_used(findings):
+        lines.append(f"- SIG's terms: {'; '.join(terms)}.")
+    return "\n".join(lines)
+
+
+def build_rules(focus: list[str], layered: bool, findings: list[dict[str, Any]] | None) -> str:
+    """The task's closing rules, each once: what not to do with an insight and what to do with it, how figures are
+    reported, and the report's section of insights. No insight sent: the figures' rule alone. Their zone words only when
+    the question asks a zone, what several zones add only when it asks several."""
+    zoned, several, told = bool(focus), len(focus) > 1, findings is None or bool(findings)
+    figures = f"Report figures for groups of cells{_groups(zoned, layered)}, not tables of raw cell ids." + (
+        " A question about several zones gives each zone's figures side by side." if several else ""
     )
+    own = zoned and (findings is None or bool(_places(findings) & set(ZONE_OWN)))
+    section = (
+        "In the report cite an insight by its id next to your own figures, and end the report with one section 'Established insights': "
+        "only the insights that bear on the question (their condition or metric is what the question asks about)"
+        f"{', the ones inside or concentrated in a zone first' if own else ''}. For each give its id{' and how it lies in each zone' if zoned else ''}, "
+        "copy its 'established' lines word for word as given here, and add one sentence on what it adds to your own figures. When no "
+        "insight bears on the question, say so in one sentence."
+        + (" An insight inside or concentrated in several zones is what they share; one in a single zone sets it apart." if several else "")
+    )
+    rules = [NO_RECOMPUTE, NAVIGATE, figures, section] if told else [figures]
+    return "\n\nRules:\n" + "\n".join(f"{n}. {rule}" for n, rule in enumerate(rules, 1))
 
 
 def _groups(zoned: bool, layered: bool) -> str:
@@ -185,12 +233,16 @@ def finding_files(findings: list[dict[str, Any]]) -> dict[str, list[str]]:
     return out
 
 
+def _place_label(p: dict[str, Any] | None) -> str:
+    return UNPLACED if p is None else p["fit"]
+
+
 def _place_text(p: dict[str, Any] | None) -> str:
-    if p is None:
-        return "place not measured"
-    if p["fit"] == "outside":
-        return "outside"
-    return f"{p['fit']} ({p['share']:.0%} of its events, {p['cover']:.0%} of the zone's events, x{p['ratio']:.1f} the map's rate)"
+    """How an insight lies in one zone: its class, with the three figures when the class has something to weigh."""
+    label = _place_label(p)
+    if p is None or label not in FIGURED:
+        return label
+    return f"{label} ({p['share']:.0%} of its events, {p['cover']:.0%} of the zone's events, x{p['ratio']:.1f} the map's rate)"
 
 
 def insight_blocks(findings: list[dict[str, Any]], base: dict[str, Any]) -> list[str]:
@@ -244,55 +296,57 @@ def _table_line(t: dict[str, Any]) -> str:
 def build_query_parts(
     question: str, tables: list[dict[str, Any]], focus: list[str], zones: list[str], findings: list[dict[str, Any]] | None
 ) -> list[dict[str, str]]:
-    """The ADS task, part by part, as the console shows it: the insight primer, the frame naming the question's zones,
-    the user's words, the rules a figure follows (how the time column reads; what the zones' file holds and when a row
-    is in a zone), the insights as computed results, and the guidance. What each table is it leaves to the dictionary
-    (``build_tables_md``). ``zones``: every zone of the conversation, ``focus`` the question's; with none asked the task
-    is the whole map's and says nothing of a zone. The frame is English (ADS's own prose is; Cyrillic costs its budgets
-    more), the question stays verbatim. ``findings`` None is the preview before the ask. Joined, the parts are the
-    query."""
+    """The ADS task, part by part, as the console shows it: the frame naming the question's zones and the user's words,
+    first; the rules a figure follows (what the zones' file holds and when a row is in a zone; how the time column reads;
+    how a layer counts); the legend the insights sent need and the insights as computed results; the rules of the work.
+    What each table is it leaves to the dictionary (``build_tables_md``). ``zones``: every zone of the conversation,
+    ``focus`` the question's; with none asked the task is the whole map's and says nothing of a zone. The frame is
+    English (ADS's own prose is; Cyrillic costs its budgets more), the question stays verbatim. ``findings`` None is the
+    preview before the ask: the legend's fixed lines, the insights to come. Joined, the parts are the query."""
     base = tables[0]
-    rules = []
+    rules = _zones_text(base, zones) if focus else []
     if base.get("time"):
         rules.append(
             f"- Time: {base['time']} in {base['file']} is the event's timestamp; for figures per day, week or month group by its calendar "
             "date, never by the raw value. A period the question names bounds every figure to the rows whose timestamp falls in it."
         )
-    if focus:
-        rules.append(_zones_text(base, zones))
-    data = [{"kind": "data", "text": "\n\nHow the data reads:\n" + "\n".join(rules)}] if rules else []
-    if findings is None:
-        blocks = "(after the ask)"
+    if len(tables) > 1:
+        rules.append("- A layer's points count once per cell: never sum a layer's count over event rows.")
+    data = [{"kind": "data", "text": "\n\nThe data:\n" + "\n".join(rules)}] if rules else []
+    if not focus:
+        frame = "Question, about the whole map (every row of the tables): "
+    elif len(focus) == 1:
+        frame = f"Question, about zone {focus[0]}: "
     else:
-        blocks = "\n\n".join(insight_blocks(findings, base)) or f"SIG has no insights for {'these zones' if focus else 'this question'}."
+        frame = f"Question, comparing zones {', '.join(focus)}: "
+    if findings == []:  # nothing to read: no legend
+        told = [{"kind": "insights", "text": f"\n\nEstablished insights: SIG has no insights for {'these zones' if focus else 'this question'}."}]
+    else:
+        blocks = "(after the ask)" if findings is None else "\n\n".join(insight_blocks(findings, base))
         if findings and len(focus) > 1:
             blocks = zones_summary(findings) + "\n\n" + blocks
-    if not focus:
-        frame = "Analyse the whole map (every row of the tables): "
-    elif len(focus) == 1:
-        frame = f"Analyse the area of interest (AOI) {focus[0]}: "
-    else:
-        frame = f"Compare the areas of interest {', '.join(focus)}: "
+        told = [
+            {"kind": "primer", "text": "\n\nEstablished insights:\n" + build_legend(findings or [], focus)},
+            {"kind": "insights", "text": "\n\n" + blocks},
+        ]
     return [
-        {"kind": "primer", "text": INSIGHT_PRIMER.format(in_zone=IN_ZONE if focus else "")},
         {"kind": "frame", "text": frame},
         {"kind": "user", "text": question},
         *data,
-        {"kind": "insights", "text": "\n\nEstablished insights (computed and validated; do not recompute):\n" + blocks},
-        {"kind": "guidance", "text": build_guidance(bool(focus), len(tables) > 1)},
+        *told,
+        {"kind": "guidance", "text": build_rules(focus, len(tables) > 1, findings)},
     ]
 
 
-def _zones_text(base: dict[str, Any], zones: list[str]) -> str:
-    """What the zones' file holds and what it means for a row to be in a zone: the file, no method."""
+def _zones_text(base: dict[str, Any], zones: list[str]) -> list[str]:
+    """What a zone is to the map, what the zones' file holds and when a row is in a zone: the file, no method."""
     cell = f"h3_r{base['cells_at']}"
-    return (
-        f"- {ZONE_CELLS_FILE} lists the cells of every zone of this conversation ({', '.join(zones)}; drawn by the user, one may be gone "
-        f"from the map by now), one row per cell: zone_id, {cell}; a cell without rows is listed too. A row of this question's tables is in "
-        f"a zone when its {cell} is listed for that zone; a row with an empty {cell} has no cell and is in no zone. Zones may overlap: a "
-        "cell can be listed for several. The zones are areas of the map, not its bounds: the map is every row of the tables, in a zone or "
-        "in none."
-    )
+    return [
+        "- The map is every row of the tables, in a zone or in none: a zone is an area of the map, not its bounds.",
+        f"- {ZONE_CELLS_FILE} lists the cells of every zone of this conversation ({', '.join(zones)}), one row per cell: zone_id, {cell}; "
+        f"a cell without rows is listed too. A row of this question's tables is in a zone when its {cell} is listed for that zone; a row "
+        f"with an empty {cell} has no cell and is in no zone." + (" Zones may overlap: a cell can be listed for several." if len(zones) > 1 else ""),
+    ]
 
 
 def _zone_span(polygon: dict[str, Any]) -> tuple[int, str, str]:
