@@ -15,11 +15,8 @@ import numpy as np
 
 NONE_NEARBY = "none nearby"  # a cell whose disk holds no point of the layer; two words, as NO_CLUSTER (question._values)
 BANDS = 4  # quarters of the positive disk sums: the labels of apply_bins
-RINGS = (0, 1, 2)  # a layer's disk, the upload's option: the cell alone (the default), with its six neighbours, two rings
-# The cell alone by default: dealt within its parent (one level coarser, seven cells), a layer counted over the cell and its six
-# neighbours stays near most of the cells it was near (88 % of the cells near a bar in the 2026-11-04 experiments, 51 % for
-# the cell alone), so the null reproduces, and refuses, any effect of the layer's own cell. A wider disk is asked for.
-DEFAULT_RING = 0
+RINGS = (0, 1, 2)  # a layer's disk, the upload's option: the cell alone, with its six neighbours (the default), two rings
+DEFAULT_RING = 1  # the neighbourhood; its cost for an effect of the layer's own cell: docs/02_discovery.md §2.9
 
 
 @dataclass
@@ -55,9 +52,9 @@ class ContextLayer:
 def context_layer(source: ContextSource, target_cells: np.ndarray, resolution: int, ring: int) -> ContextLayer:
     """``source`` counted at ``resolution`` over the children of every parent that a target cell's ``ring``-disk touches."""
     disks = [h3.grid_disk(c, ring) for c in target_cells]
-    parent = (lambda c: h3.cell_to_parent(c, resolution - 1)) if resolution else (lambda c: c)
+    parent = (lambda c: h3.cell_to_parent(c, resolution - 1)) if resolution else (lambda c: "")  # level 0: one block
     parents = {parent(c) for disk in disks for c in disk}
-    cells = sorted({ch for p in parents for ch in (h3.cell_to_children(p, resolution) if resolution else [p])})
+    cells = sorted({ch for p in parents for ch in h3.cell_to_children(p, resolution)} if resolution else {c for disk in disks for c in disk})
     pos = {c: i for i, c in enumerate(cells)}
     ok = np.isfinite(source.lat) & np.isfinite(source.lon)
     counts = np.zeros(len(cells))

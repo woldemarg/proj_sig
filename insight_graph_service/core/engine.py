@@ -37,7 +37,7 @@ from graph_query_engine.question import build_catalog
 from graph_query_engine.search import CommittedState, SearchResult, empty_payload, search
 from insight_contracts import EvidencePayload, Insight, Rejection, ZonePlace
 from insight_graph_service.core import geo_views, uploads, verify
-from insight_graph_service.core.batch import admit_insights, annotate_batch, batch_metrics, check_time, pattern_records, series_times
+from insight_graph_service.core.batch import admit_insights, annotate_batch, batch_metrics, pattern_records, series_times
 from insight_graph_service.core.errors import PipelineError
 from insight_graph_service.core.neo4j_mirror import Mirror
 from insight_graph_service.core.settings import Settings
@@ -57,12 +57,11 @@ from subgroup_miner.ingestion import (
     parse_tz,
     parse_where,
     read_rows,
-    read_times,
-    resolve_grid,
 )
 from subgroup_miner.selection import select_insights
 from subgroup_miner.spatial import SpatialError, sac_summary
 from subgroup_miner.spatial_plane import GeoDataset, TableDataset, derive_spatial, drawn_zones
+from subgroup_miner.temporal import check_time
 
 log = logging.getLogger(__name__)
 
@@ -360,7 +359,8 @@ class Engine:
         """Store an uploaded file (at most ``MAX_UPLOAD_MB``) and register one batch per level (UPLOADED), each an ordinary
         dataset with its own id, all with the file's ``upload_id`` (``resolve_levels``); ``<locator>@auto`` reads the
         levels from the points (``select_levels``); ``supersedes`` names the dataset or upload this one replaces once it is
-        READY (``uploads.replaced_by``). ``time`` names a time column, binned by ``grid`` after admission (by default
+        READY (``uploads.replaced_by``). ``time`` names a time column, or ``auto`` picks one by its values and keeps the
+        selection as ``time_selection`` (``uploads.resolve_time``; none fits: no time), binned by ``grid`` after admission (by default
         ``auto``, kept so on the record: the span's unit, ``resolve_grid``, coarsened until the admitted insights are
         measurable, ``fit_grid``; docs/02_discovery.md §2.10): a column that does not read, spans more than ``TEMPORAL_MAX_BINS`` bins or
         gives fewer than ``TEMPORAL_MIN_BINS`` measurable ones refuses the upload. ``context``: (filename, stream) of
@@ -392,16 +392,18 @@ class Engine:
         auto = res.strip().lower() == "auto"
         levels = [] if auto else uploads.resolve_levels(geo, table, self.settings.region_levels, self.settings.miner.geo_resolution)
         path = self.ws.save_upload(name, stream, self.settings.max_upload_bytes)  # UploadTooLarge past the cap
-        selection, refused = None, None
+        selection, refused, picked = None, None, None
         try:
             rows = read_rows(path, where) if where or time or count_values else None  # a value no row holds is refused, listed
             counts = uploads.resolve_counts(rows, count_values, self.settings.miner, geo)
             if auto:
                 selection = auto_levels(path, locator.strip(), self.settings.miner, self.settings.region_levels, where)
-            if time:
-                times, s = read_times(rows, time, tz), self.settings  # the file's rows on their span's unit; a geo level's points at VALIDATING
+            if time:  # a named column over the file's rows (a geo level's points again at VALIDATING); auto picks one
                 assert grid is not None  # parsed above with the time column
-                check_time(times, time, resolve_grid(times, grid), s.temporal_min_bins, s.temporal_max_bins, tz=tz)
+                where_is = locator.strip() if geo else None
+                time, picked = uploads.resolve_time(
+                    rows, time, grid, tz, self.settings, locator=where_is, table=table, categories=categories, bins=bins
+                )
         except IngestionError as exc:
             refused = PipelineError(exc.code, str(exc))
         if not path.exists():  # the workspace was reset while the file streamed in or was read
@@ -444,7 +446,7 @@ class Engine:
         }
         if table:  # the geo and the table levels share bins and categories: each applies those it has
             options["strict"] = False
-        doc = uploads.upload_doc(self.ws.list_batches(), upload_id) if metadata is None else None  # a new reading takes the upload's
+        doc = uploads.upload_doc(self.ws.list_batches(), upload_id, supersedes) if metadata is None else None  # a new reading takes the upload's
         return [  # the table level leaves the point columns out
             self.submit(
                 path,
@@ -457,6 +459,7 @@ class Engine:
                 baseline=baseline if g else None,
                 context_ring=ring,
                 inherited={"metadata_doc": doc} if doc else None,
+                time_selection=picked,
                 **options,
             )
             for g, level in levels
@@ -487,6 +490,7 @@ class Engine:
         context: list[dict[str, str]] | None = None,
         context_ring: int = DEFAULT_RING,
         inherited: dict[str, Any] | None = None,
+        time_selection: dict[str, Any] | None = None,
         warnings: Sequence[str] = (),
         where: str | None = None,
         count_values: Sequence[dict[str, Any]] | None = None,
@@ -504,8 +508,10 @@ class Engine:
         ``geo_levels`` is the ``@auto`` selection, kept as ``profile.geo.levels`` whatever the batch's end; ``locator`` the point
         columns a table level leaves out; ``supersedes`` a dataset or upload id this one replaces (outside the dataset id too);
         ``time``, ``grid`` and ``tz`` a time column, its calendar unit and the zone of its calendar (docs/02_discovery.md §2.10);
-        ``context`` the stored context layers and ``context_ring`` their disk (§2.9); ``inherited`` what a cross-type run
-        keeps of its target's record and ``warnings`` what it already says of the run (its layers' time rule; ``uploads.cross_runs``).
+        ``time_selection`` how ``time=auto`` picked the column (``uploads.resolve_time``); ``context`` the stored context
+        layers and ``context_ring`` their disk (§2.9); ``inherited`` what a cross-type run keeps of its target's record (or a
+        new reading of its upload's document) and ``warnings`` what it already says of the run (its layers' time rule;
+        ``uploads.cross_runs``).
         """
         trust = {k: v for k, v in uploads.resolve_dataset_metadata(source, reliability, indicators).items() if v}
         trust |= {k: v for k, v in uploads.resolve_declared_metadata(glossary, metadata)[0].items() if v}
@@ -525,6 +531,7 @@ class Engine:
             **({"locator": locator} if locator else {}),
             **{k: v for k, v in {"where": where, "count_values": list(count_values or ()), "baseline": baseline}.items() if v},
             **({"time": time, "grid": grid, "tz": tz} if time else {}),
+            **({"time_selection": time_selection} if time_selection else {}),
             **({"context": context, "context_ring": context_ring} if context else {}),
             **({"supersedes": supersedes} if supersedes else {}),
             **trust,
@@ -849,6 +856,7 @@ class Engine:
                 snapshot, state = self._derive(ontology, pending=records)
                 for r in records:
                     self.ws.save_batch(r)
+            held = max(len((r.get("metadata_doc") or {}).get("columns", {})) for r in records)  # the most a reading holds
             return {
                 "dataset_id": dataset_id,
                 "datasets": [r["dataset_id"] for r in records],
@@ -856,7 +864,8 @@ class Engine:
                 "reliability": record.get("reliability", "F"),
                 "indicators": record.get("indicators", {}),
                 "user_glossary": record.get("user_glossary", {}),
-                "metadata_columns": max(len((r.get("metadata_doc") or {}).get("columns", {})) for r in records),  # the most a reading holds
+                "metadata_columns": held,
+                "metadata_unmatched": bool(metadata and not held and uploads.parse_metadata_doc(metadata)["columns"]),  # columns, none held
                 "supersedes": record.get("supersedes"),
                 **({"warnings": warnings} if warnings else {}),
                 **({"superseded": superseded} if superseded else {}),

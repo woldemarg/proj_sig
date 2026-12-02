@@ -219,7 +219,7 @@
     </div>
     <div class="link-ring">
       <label class="small" for="link-ring">Що рахувати поруч</label>
-      <select class="field" id="link-ring"><option value="0">лише саму комірку</option><option value="1">комірку й шість сусідніх</option><option value="2">комірку й сусідніх у межах двох кілець</option></select>
+      <select class="field" id="link-ring"><option value="0">лише саму комірку</option><option value="1" selected>комірку й шість сусідніх</option><option value="2">комірку й сусідніх у межах двох кілець</option></select>
     </div>
     <label class="drop" id="link-drop">
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
@@ -232,6 +232,11 @@
       <label class="small">Або готовий шар</label>
       <details class="tp-dd" id="link-pick"><summary><span class="tp-sum" id="link-pick-sum"></span></summary><div class="tp-box link-opts" id="link-opts"></div></details>
     </div>
+    <div class="time-opt" id="link-time-opt" title="Події шару з датами: період шару порівнюється з періодом базового">
+      <label class="small chk"><input type="checkbox" id="link-use-time" checked> Дата подій шару</label>
+      <input class="field" id="link-time" placeholder="автоматично або назва колонки" aria-label="Колонка з датою шару: порожньо — обрати автоматично">
+    </div>
+    <div class="hint" id="link-time-held" hidden></div>
     <div class="msg" id="link-msg"></div>
     <div class="link-actions">
       <button type="button" class="btn ghost" id="link-cancel">Скасувати</button>
@@ -286,8 +291,8 @@
       <input class="field" id="geo-user" placeholder="напр. auto@auto · geometry · lat,lon">
     </div>
     <div class="time-opt" data-user title="Дає інсайтам динаміку: тренд, піки й спади">
-      <label class="small chk"><input type="checkbox" id="use-time"> Аналізувати в часі</label>
-      <input class="field" id="time-user" placeholder="Колонка з датою, напр. order_date" aria-label="Колонка з датою">
+      <label class="small chk"><input type="checkbox" id="use-time" checked> Аналізувати в часі</label>
+      <input class="field" id="time-user" placeholder="автоматично або назва колонки" aria-label="Колонка з датою: порожньо — обрати автоматично">
     </div>
     <details class="adv" data-dev>
       <summary><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Додатково</span></summary>
@@ -303,7 +308,7 @@
       <div class="hint">Окреме читання файлу: лише рядки з цим значенням категорійної колонки — частота одного типу подій.</div>
       <p class="adv-h">Час</p>
       <label class="small" for="time">Колонка часу</label>
-      <input class="field" id="time" placeholder="напр. order_date">
+      <input class="field" id="time" value="auto" placeholder="auto або назва колонки; порожньо — без часу">
       <label class="small" for="tz">Часовий пояс</label>
       <input class="field" id="tz" placeholder="напр. Europe/Kyiv; порожньо — UTC">
       <label class="small" for="grid">Сітка часу</label>

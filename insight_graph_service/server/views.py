@@ -194,7 +194,7 @@ def node_details(graph: DualGraph, node_id: str, thresholds: PhenomenonThreshold
         out["dataset"] = ds = graph.nodes.get(dataset_node_id(node["props"]["dataset_id"]), {"props": {}})["props"]
         out["numbers"] = wording.value_words(graph.insight(node_id), bool(ds.get("weight_by_events")))
         if ds.get("cross"):  # a layer link's card (docs/08_interface.md §8.2): its disk, what a count is per, its base's other links
-            out["link"] = {"disk": wording.disk_words(ds.get("context_ring", 1)), "exposure": wording.exposure_words(ds.get("exposure"))}
+            out["link"] = {"disk": wording.disk_words(ds["context_ring"]), "exposure": wording.exposure_words(ds.get("exposure"))}
             out["link"]["pair"] = link_pair(graph, node_id)
             out["link"]["time"] = "; ".join(wording.layer_time_words(ds.get("layer_time", ())))  # the layer's time against the base's
             out["link"]["variants"] = run_variants(graph, [p for p in graph.insights if graph.insights[p].dataset_id == ds.get("dataset_id")])

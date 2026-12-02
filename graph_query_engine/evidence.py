@@ -211,8 +211,8 @@ class Evidence:
         for d in self.datasets:
             if not (doc := d.get("metadata_doc")):
                 continue
-            if text := doc["dataset"].get("description"):
-                about.append(f"- dataset {d['dataset_id']}: {_quoted(text)}")
+            if text := doc["dataset"].get("description"):  # as stored: clipped where it entered (docs/07 §7.4)
+                about.append(f"- dataset {d['dataset_id']}: {json.dumps(text, ensure_ascii=False)}")
             for it in (it for it in self.items if it.provenance["dataset_id"] == d["dataset_id"]):
                 for col in filter(None, (wording.source_column(n, doc["columns"]) for n in _named(it))):
                     if text := doc["columns"][col].get("assistant_context") or doc["columns"][col].get("description"):
@@ -222,8 +222,8 @@ class Evidence:
             return []
         shown, used = [], 0
         for entry in about + columns:
-            if used + len(entry) + 1 > CONTEXT_MAX:
-                break
+            if used + len(entry) + 1 > CONTEXT_MAX:  # left out and counted; a shorter one after it may still fit
+                continue
             shown.append(entry)
             used += len(entry) + 1
         omitted = len(about) + len(columns) - len(shown)

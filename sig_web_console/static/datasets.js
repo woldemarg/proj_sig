@@ -52,7 +52,6 @@ const ICON = {
   eye: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.6-.6 5-1.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>',
   bin: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
-  doc: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H6v18h12V7l-4-4z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
   layer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg>',
 };
 
@@ -87,8 +86,9 @@ function rowBody(b, neutral) {
   return "";
 }
 
-function dsRow(b, label, busy, { neutral = false, layer = null, tools = "" } = {}) {
-  /* one dataset of the tree: a click shows it alone; a layer's row hides or shows its layer (PATCH /api/uploads/{id}) */
+function dsRow(b, label, busy, { neutral = false, layer = null, tools = "", sub = "" } = {}) {
+  /* one dataset of the tree: a click shows it alone; a layer's row hides or shows its layer (PATCH /api/uploads/{id});
+     ``sub``: a line under the name, shown whole (the name is cut after two lines) */
   const ready = b.status === "READY", running = !TERMINAL.has(b.status), active = ready && $("dataset-filter").value === b.dataset_id;
   const off = !!layer && (b.status === "LAYER" ? !!b.hidden : (b.hidden_by || []).includes(layer));
   const m = b.metrics || {};
@@ -102,6 +102,7 @@ function dsRow(b, label, busy, { neutral = false, layer = null, tools = "" } = {
   const del = running ? "" : binOf([b.dataset_id || b.batch_id], b.cross ? label : datasetName(b), busy, b.cross ? "Прибрати шар із цього датасету" : "Прибрати з бази знань", b.cross ? layer : "");
   return `<div class="ds${ready ? " clickable" : ""}${active ? " active" : ""}${layer ? " layer" : ""}${off ? " off" : ""}" data-ds="${esc(ready ? b.dataset_id : "")}">` +
     `<div class="ds-head">${layer ? `<span class="ds-glyph">${ICON.layer}</span>` : ""}<span class="ds-label">${name}${level}${staleChip(b)}${off ? chip("", "приховано") : ""}${state}</span>${tools}${hide}${del}</div>` +
+    (sub ? `<div class="ds-sub" data-dev>${esc(sub)}</div>` : "") +
     `${rowBody(b, neutral)}</div>`;
 }
 
@@ -117,22 +118,20 @@ function uploadGroups(cards) {
   return [...groups.values()].map((g) => g.sort((a, b) => levelRank(a) - levelRank(b)));
 }
 
-const LINK_MIN_LEVEL = 8;  // uploads.LINK_MIN_LEVEL: a layer is linked on a map this fine or finer
-
 const binOf = (ids, name, busy, title, layer = "") =>  // a bin for one dataset, a file's levels, or a layer's run (``layer``)
   `<button type="button" class="ds-del ds-icon" data-del="${esc(ids.join(" "))}" data-name="${esc(name)}"${layer ? ` data-layer="${esc(layer)}"` : ""} aria-label="Видалити" ` +
   `title="${busy ? "Іде обробка: видалення відхиляється, доки вона не скінчиться" : title}"${busy ? " disabled" : ""}>${ICON.bin}</button>`;
 
 function uploadDoc(levels, busy) {
-  /* an upload's metadata document, one for all its readings: [the button that adds or replaces it, its chip with ×] */
+  /* an upload's metadata document, one for all its readings: [the action that adds one (a new one replaces it), its line with a bin] */
   const ready = levels.filter((b) => b.status === "READY"), docs = ready.map((b) => S.datasets[b.dataset_id] || {});
   if (!ready.length || !ready[0].upload_id) return ["", ""];
   const up = esc(ready[0].upload_id), n = Math.max(0, ...docs.map((t) => t.metadata_columns || 0)), about = docs.map((t) => t.about).find(Boolean);
-  const off = busy ? " disabled" : "", has = n > 0 || !!about;
-  const button = `<button type="button" class="ds-doc ds-icon" data-doc="${up}"${off} aria-label="${has ? "Замінити документ метаданих" : "Додати документ метаданих"}" ` +
-    `title="${busy ? "Іде обробка: зачекайте" : has ? "Замінити документ метаданих" : "Додати документ метаданих (.md, .txt): опис датасету й колонок для відповідей"}">${ICON.doc}</button>`;
-  const line = has ? `<div class="ds-src ds-docs">${chip("", `документ · ${plural(n, "колонка", "колонки", "колонок")}`, about || "Документ метаданих: довідка про колонки для відповідей")}` +
-    `<button type="button" class="ds-doc-x" data-doc-clear="${up}"${off} aria-label="Прибрати документ метаданих" title="${busy ? "Іде обробка: зачекайте" : "Прибрати документ метаданих"}">×</button></div>` : "";
+  const off = busy ? " disabled" : "", wait = "Іде обробка: зачекайте", has = n > 0 || !!about, kind = n ? plural(n, "колонка", "колонки", "колонок") : "текст";  // free text: a description
+  const button = `<button type="button" class="ds-act ds-doc" data-doc="${up}"${off} ` +
+    `title="${busy ? wait : `Опис датасету й колонок (.md, .txt) для відповідей${has ? "; замінює наявний документ" : ""}`}">+ Додати документ</button>`;
+  const line = has ? `<div class="ds-docs">${chip("", `документ · ${kind}`, about || "Документ метаданих: довідка про колонки для відповідей")}` +
+    `<button type="button" class="ds-doc-x ds-icon" data-doc-clear="${up}"${off} aria-label="Прибрати документ метаданих" title="${busy ? wait : "Прибрати документ метаданих"}">${ICON.bin}</button></div>` : "";
   return [button, line];
 }
 
@@ -141,34 +140,46 @@ async function setDoc(upload, text) {
   if (text !== null && !text.trim()) { setUploadMsg("Файл порожній: документ метаданих не змінено.", true); return; }
   try {
     const r = await api(`/api/datasets/${encodeURIComponent(upload)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ metadata: text ?? "" }) });
-    setUploadMsg(text === null ? "Документ метаданих прибрано." : r.metadata_columns ? `Документ метаданих додано: описано ${plural(r.metadata_columns, "колонку", "колонки", "колонок")} датасету.`
-      : "Документ метаданих додано, але жодна його колонка не збіглася з колонками датасету.", text !== null && !r.metadata_columns);
+    const unmatched = !!r.metadata_unmatched;  // its columns, none the dataset's
+    setUploadMsg(unmatched ? "Документ метаданих додано, але жодна його колонка не збіглася з колонками датасету." : "", unmatched);  // success: the rail shows it
   } catch (e) { setUploadMsg(`Документ метаданих не прийнято: ${e.message}`, true); }
   await refreshBatches();
 }
 
+function uploadTime(levels) {
+  /* an upload's time column, one line for all its readings (docs/02_discovery.md §2.10): named, or picked by its values
+     (``time_selection``) with the other columns that fit, or none found; text in the line, never a tooltip alone */
+  const b = levels.find((x) => x.time || x.time_selection); if (!b) return "";
+  const sel = b.time_selection, others = sel ? sel.fits.filter((c) => c !== sel.chosen) : [];
+  const text = b.time ? `час: ${b.time} · ${sel ? "авто" : "обрано"}` : "час: колонки з датами не знайдено · авто";
+  return `<div class="ds-src ds-time small" data-dev>${esc(text + (others.length ? ` · також: ${others.join(", ")}` : ""))}</div>` +
+    (others.length ? `<div class="ds-note" data-dev>Щоб узяти іншу колонку, завантажте файл знову з її назвою; це завантаження лишиться, доки його не прибрати.</div>` : "");
+}
+
 function uploadGroup(cards, busy) {
-  /* an upload as a tree: its levels under its name (one level is the upload's row), each level's layer runs under it,
-     *+ Додати шар* under the level that can take one, and under the name why none can when its finest map is coarser */
+  /* an upload as a tree: its name (one level is the upload's row), then what it takes as a whole — *+ Додати шар*, run on
+     its finest mined map, and its document, listed below —, then its levels, each level's layer runs under it */
   const levels = cards.filter((b) => !b.cross), runs = cards.filter((b) => b.cross);
   const ready = levels.filter((b) => b.status === "READY").length, neutral = (b) => ready > 0 && emptyLevel(b);
-  const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable), finest = levels.find(geoLevel);  // finest first
-  const coarse = !host && finest && finest.status === "READY" && Number(finest.level) < LINK_MIN_LEVEL;
-  const layer = (r) => dsRow(r, runLayers(r), busy, { neutral: verdict(r), layer: r.cross[0] });
+  const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable);  // finest first
+  const layerTime = (r) => (r.context || []).find((c) => c.time)?.time;  // an event layer's date column
+  const ran = (r) => [`рівень ${r.level}`, r.disk_words, layerTime(r) && `час шару: ${layerTime(r)}`].filter(Boolean).join(" · ");  // its level, disk and the layer's date
+  const layer = (r) => dsRow(r, runLayers(r), busy, { neutral: verdict(r), layer: r.cross[0], sub: ran(r) });
   const owner = (r) => levels.find((b) => b.level === r.level && b.status === "READY") || levels.find((b) => b.level === r.level);  // two readings of one level: the first READY one shows its runs
-  const why = coarse ? `<div class="ds-note ds-why">Шар додається до мапи рівня ${LINK_MIN_LEVEL} і детальнішої; найдетальніший рівень цього файлу — ${finest.level}.</div>` : "";
   const under = (b) => {
-    const kids = runs.filter((r) => owner(r) === b).map(layer).join("") +
-      (b === host ? `<button type="button" class="ds-link" data-link="${esc(host.batch_id)}">+ Додати шар</button>` : "");  // uploads.cross_state
+    const kids = runs.filter((r) => owner(r) === b).map(layer).join("");
     return kids ? `<div class="ds-kids">${kids}</div>` : "";
   };
   const astray = runs.filter((r) => !owner(r));  // a run whose level is gone
   const name = titleOf(lead) + (lead.where ? ` · ${lead.where}` : "");
-  const [doc, docLine] = uploadDoc(levels, busy);
+  const split = new Set(levels.map((b) => b.time || "")).size > 1;  // a reading with another date column: each level names its own
+  const [doc, docLine] = uploadDoc(levels, busy), timeLine = split ? "" : uploadTime(levels);
+  const link = host ? `<button type="button" class="ds-act ds-link" data-link="${esc(host.batch_id)}">+ Додати шар</button>` : "";  // uploads.cross_state
+  const acts = (link || doc ? `<div class="ds-acts">${link}${doc}</div>` : "") + docLine;
   const whole = levels.length > 1 ? binOf([...levels, ...astray].map((b) => b.dataset_id || b.batch_id), name, busy, "Прибрати з бази знань увесь файл: усі його рівні й шари") : "";
-  const body = levels.length === 1 ? dsRow(levels[0], datasetName(levels[0]), busy, { tools: doc }) + docLine + why + under(levels[0])
-    : `<div class="ds-group-head"><span class="ds-name">${esc(name)}</span>${doc}${whole}</div>` + docLine + why +
-      (levels.length ? `<div class="ds-kids">${levels.map((b) => dsRow(b, geoLevel(b) ? `мапа · рівень ${b.level}` : "таблиця", busy, { neutral: neutral(b) }) + under(b)).join("")}</div>` : "");
+  const body = levels.length === 1 ? dsRow(levels[0], datasetName(levels[0]), busy) + acts + timeLine + under(levels[0])
+    : `<div class="ds-group-head"><span class="ds-name">${esc(name)}</span>${whole}</div>` + acts + timeLine +
+      (levels.length ? `<div class="ds-kids">${levels.map((b) => dsRow(b, (geoLevel(b) ? `мапа · рівень ${b.level}` : "таблиця") + (split ? ` · час: ${b.time || "без дати"}` : ""), busy, { neutral: neutral(b) }) + under(b)).join("")}</div>` : "");
   return `<div class="ds-group" data-upload="${esc(lead.upload_id)}">${body}${astray.length ? `<div class="ds-kids">${astray.map(layer).join("")}</div>` : ""}</div>`;
 }
 
@@ -177,7 +188,7 @@ function renderTree(cards, busy) {
   const loose = cards.filter((b) => b.status === "LAYER" && !b.layer_of);
   const groups = uploadGroups(cards.filter((b) => b.status !== "LAYER")).map((g) => uploadGroup(g, busy)).join("");
   return groups + (loose.length ? `<div class="ds-group ds-loose"><div class="ds-group-head"><span class="ds-name">Шари без датасету</span></div>` +
-    loose.map((b) => dsRow(b, titleOf(b), busy, { layer: b.hidden ? b.upload_id : null })).join("") + `</div>` : "");
+    loose.map((b) => dsRow(b, titleOf(b), busy, { layer: b.hidden ? b.upload_id : null }) + uploadTime([b])).join("") + `</div>` : "");
 }
 
 function datasetTrust(t) {
@@ -292,14 +303,15 @@ function syncTable() {  // a table's geo is held, not sent: its field disabled
 }
 
 function fillOptions(o = {}) {  // the fields a shipped set's manifest fills: as it says, or their defaults for a file of one's own
-  for (const id of ["bins", "categories", "geo", "time", "tz", "source"]) $(id).value = o[id] ?? "";
+  for (const id of ["bins", "categories", "geo", "tz", "source"]) $(id).value = o[id] ?? "";
+  $("time").value = o.time ?? "auto";  // the column its values read as, unless the set names one (docs/02_discovery.md §2.10)
   $("grid").value = o.grid || "auto"; $("table").checked = o.table !== false;
   mirrorUser();
 }
 
-function mirrorUser() {  // the person's fields show what the upload sends: the geo option (#geo), the time column (#time)
+function mirrorUser() {  // the person's fields show what the upload sends: the geo option (#geo), the time column (#time; auto: empty)
   $("geo-user").value = $("geo").value;
-  $("time-user").value = $("time").value; $("use-time").checked = Boolean($("time").value.trim());
+  $("time-user").value = $("time").value === "auto" ? "" : $("time").value; $("use-time").checked = Boolean($("time").value.trim());
 }
 
 const sampleItem = (d) => `<option value="${esc(d.key)}">${esc(d.title)} · ${num(d.rows, 0)} рядків</option>`;
@@ -353,17 +365,18 @@ function toggleType(el, input) {
 function openLink(batchId) {
   /* the layers this upload can take: the stored ones, then the shipped layer sets not stored yet (every geo set for the developer) */
   const b = S.batches.find((x) => x.batch_id === batchId);  // a row's button: rendered from the batches stored with it
-  const linked = new Set(S.batches.filter((x) => x.upload_id === b.upload_id && x.cross && x.status !== "SKIPPED").flatMap((x) => x.cross));
+  const linked = {};  // each layer's runs under this upload, by their disks: another disk is another run
+  S.batches.filter((x) => x.upload_id === b.upload_id && x.cross && x.status !== "SKIPPED").forEach((x) => x.cross.forEach((l) => (linked[l] ||= []).push(x.disk_words)));
   const stored = new Map(S.batches.filter((x) => x.upload_id !== b.upload_id && !x.cross && (x.status === "LAYER" || (x.status === "READY" && geoLevel(x)))).map((x) => [x.upload_id, x]));
   const kept = new Set([...stored.values()].map((x) => stem(x.filename)));
   const opt = (attr, value, label, note, done = false, devOnly = false) =>
-    `<button type="button" class="link-opt" data-${attr}="${esc(value)}"${devOnly ? " data-dev" : ""}>${esc(label)}<span class="muted">${esc(done ? "уже додано" : note)}</span></button>`;  // a repeat ends SKIPPED
+    `<button type="button" class="link-opt" data-${attr}="${esc(value)}"${devOnly ? " data-dev" : ""}>${esc(label)}<span class="muted">${esc(done ? ["уже додано", ...new Set(done.filter(Boolean))].join(" · ") : note)}</span></button>`;  // the same disk again ends SKIPPED
   $("link-dialog").dataset.batch = batchId;
   $("link-dialog").dataset.target = b.dataset_id || b.upload_id;  // the reading the row stands for
   $("link-title").textContent = `Додати шар · ${datasetName(b)}`;
   $("link-form").reset(); $("link-msg").textContent = "";
   $("link-opts").innerHTML =
-    [...stored.values()].map((x) => opt("layer", x.upload_id, titleOf(x) + (x.where ? ` · ${x.where}` : ""), x.status === "LAYER" ? plural(x.points, "точка", "точки", "точок") : "датасет", linked.has(x.upload_id))).join("") +
+    [...stored.values()].map((x) => opt("layer", x.upload_id, titleOf(x) + (x.where ? ` · ${x.where}` : ""), x.status === "LAYER" ? plural(x.points, "точка", "точки", "точок") : "датасет", linked[x.upload_id])).join("") +
     Object.values(S.samples || {}).filter((d) => (d.options || {}).geo && !kept.has(stem(d.file)))
       .map((d) => opt("sample", d.key, shippedTitle(d), `${num(d.rows, 0)} точок`, false, !d.context_only)).join("");
   const opts = [...$("link-opts").children];
@@ -381,6 +394,10 @@ function pickLink(el) {
   $("link-pick").open = false;
   $("link-pick-sum").textContent = el ? el.firstChild.textContent : "— не обрано —";
   $("link-pick-sum").classList.toggle("none", !el);
+  const shipped = el && el.dataset.sample ? (S.samples[el.dataset.sample] || {}).options || {} : null;  // a shipped set: its manifest's date
+  const held = el && el.dataset.layer ? S.batches.find((x) => x.upload_id === el.dataset.layer && !x.cross) : shipped && shipped.time ? shipped : null;  // a stored layer: its date as stored
+  $("link-time-opt").hidden = !!held; $("link-time-held").hidden = !held;
+  if (held) $("link-time-held").textContent = held.time ? `Дата подій шару: ${held.time}` : "Шар без дати: його точки читаються як незмінні";
   $("link-file-name").textContent = ($("link-file").files[0] || {}).name || "";
   $("link-go").disabled = !el && !$("link-file").files[0];
 }
@@ -395,7 +412,8 @@ async function runLink(src) {
     if (!layer) {
       const fd = new FormData();
       if (src.file) fd.append("file", src.file); else fd.append("demo", src.sample);
-      fd.append("layer", "true"); fd.append("geo", o.geo || "auto"); fd.append("time", o.time || ""); fd.append("tz", o.tz || "");
+      const asked = timeAsked($("link-use-time"), $("link-time"));  // a new file: its date, picked unless named
+      fd.append("layer", "true"); fd.append("geo", o.geo || "auto"); fd.append("time", o.time || asked); fd.append("tz", o.tz || "");
       layer = (await api("/api/upload", { method: "POST", body: fd })).upload_id;
     }
     const body = { target: $("link-dialog").dataset.target, layers: [layer], ring: $("link-ring").value, count_values: $("link-counts").value };  // empty: no types
@@ -404,9 +422,10 @@ async function runLink(src) {
     S.linkRun = run.batch_id;
     refreshBatches();
   } catch (err) {
-    const counts = $("link-counts").value, ring = $("link-ring").value;
+    const counts = $("link-counts").value, ring = $("link-ring").value, timed = $("link-use-time").checked, column = $("link-time").value;
     await refreshBatches(); openLink(batchId);  // a layer kept before the failure is offered as stored
     $("link-counts").value = counts; $("link-ring").value = ring; $("link-counts").dispatchEvent(new Event("input"));  // as picked, not reset
+    $("link-use-time").checked = timed; $("link-time").value = column;
     $("link-msg").className = "msg err"; $("link-msg").textContent = err.message;
   }
 }
