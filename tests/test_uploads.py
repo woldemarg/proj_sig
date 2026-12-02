@@ -114,6 +114,9 @@ def test_an_upload_warns_and_a_patch_refuses_what_the_dataset_does_not_hold(engi
         assert client.patch(f"/api/datasets/{ds}", json={"metadata": ""}).json()["metadata_columns"] == 0
         assert props()["user_glossary"]["category"] == "товарна категорія" and "metadata_doc" not in props()  # the glossary stays
         assert client.patch(f"/api/datasets/{ds}", json={"metadata": DOC}).json()["warnings"]  # order_id, left out
+        unmatched = client.patch(f"/api/datasets/{ds}", json={"metadata": "Columns:\nnosuch\n  Description: x\n"}).json()
+        assert unmatched["metadata_columns"] == 0 and unmatched["metadata_unmatched"]
+        assert not client.patch(f"/api/datasets/{ds}", json={"metadata": DOC}).json()["metadata_unmatched"]
         assert client.patch(f"/api/datasets/{ds}", json={"glossary": ""}).json()["metadata_columns"] == 2  # the document stays
     assert props()["user_glossary"] == {"margin": "валова маржа (%)"} and props()["metadata_doc"]["dataset"]["display_name"] == "Retail demo"
     assert any(
@@ -174,7 +177,7 @@ def test_a_free_text_document_is_one_quoted_value_in_the_prompt(engine, demo_csv
     )
     with TestClient(create_app(engine)) as client:
         answer = client.patch(f"/api/datasets/{ds}", json={"metadata": "Orders of one week."}).json()
-        assert answer["metadata_columns"] == 0 and "warnings" not in answer
+        assert answer["metadata_columns"] == 0 and not answer["metadata_unmatched"] and "warnings" not in answer
         assert client.get(f"/api/datasets/{ds}/metadata").json() == {"dataset": {"description": "Orders of one week."}, "columns": {}}
 
 

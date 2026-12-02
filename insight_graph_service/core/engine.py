@@ -856,6 +856,7 @@ class Engine:
                 snapshot, state = self._derive(ontology, pending=records)
                 for r in records:
                     self.ws.save_batch(r)
+            held = max(len((r.get("metadata_doc") or {}).get("columns", {})) for r in records)  # the most a reading holds
             return {
                 "dataset_id": dataset_id,
                 "datasets": [r["dataset_id"] for r in records],
@@ -863,7 +864,8 @@ class Engine:
                 "reliability": record.get("reliability", "F"),
                 "indicators": record.get("indicators", {}),
                 "user_glossary": record.get("user_glossary", {}),
-                "metadata_columns": max(len((r.get("metadata_doc") or {}).get("columns", {})) for r in records),  # the most a reading holds
+                "metadata_columns": held,
+                "metadata_unmatched": bool(metadata and not held and uploads.parse_metadata_doc(metadata)["columns"]),  # columns, none held
                 "supersedes": record.get("supersedes"),
                 **({"warnings": warnings} if warnings else {}),
                 **({"superseded": superseded} if superseded else {}),

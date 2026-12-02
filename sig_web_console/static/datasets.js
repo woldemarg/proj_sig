@@ -141,7 +141,7 @@ async function setDoc(upload, text) {
   if (text !== null && !text.trim()) { setUploadMsg("Файл порожній: документ метаданих не змінено.", true); return; }
   try {
     const r = await api(`/api/datasets/${encodeURIComponent(upload)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ metadata: text ?? "" }) });
-    const unmatched = !r.metadata_columns && (r.warnings || []).some((w) => w.startsWith("metadata:"));  // its columns, none the dataset's
+    const unmatched = !!r.metadata_unmatched;  // its columns, none the dataset's
     setUploadMsg(text === null ? "Документ метаданих прибрано." : r.metadata_columns ? `Документ метаданих додано: описано ${plural(r.metadata_columns, "колонку", "колонки", "колонок")} датасету.`
       : unmatched ? "Документ метаданих додано, але жодна його колонка не збіглася з колонками датасету." : "Документ метаданих додано: опис датасету.", unmatched);
   } catch (e) { setUploadMsg(`Документ метаданих не прийнято: ${e.message}`, true); }
