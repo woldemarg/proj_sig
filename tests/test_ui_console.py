@@ -96,6 +96,16 @@ def test_the_form_proposes_a_role_and_the_user_can_change_it(cfg, tmp_path):
         )
         assert "рівень 9 · час: opened" in tree and "рівень 9 · час: closed" in tree and "ds-time" not in tree  # each its own date
         assert "у самій комірці · час шару: seen_at" in tree  # a run names its layer's date
+        assert 'class="ds-sub" data-dev' in tree and "data-dev" in page.evaluate("uploadTime([{ time: 'when' }])")  # the developer's lines
+        group = page.evaluate(  # two levels, a run on the finest: the run under its level, *+ Додати шар* once under the upload
+            "(() => { const d = document.createElement('div'); d.innerHTML = uploadGroup(["
+            " { batch_id: 'a', dataset_id: 'da', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, linkable: true },"
+            " { batch_id: 'b', dataset_id: 'db', upload_id: 'u', filename: 'f.csv', level: '7', status: 'READY', metrics: {} },"
+            " { batch_id: 'r', dataset_id: 'dr', upload_id: 'u', filename: 'f.csv', level: '9', status: 'READY', metrics: {}, cross: ['L'] }], false);"
+            " const g = d.firstElementChild; return [g.lastElementChild.className, g.lastElementChild.dataset.link,"
+            " g.querySelectorAll('.ds-link').length, !!g.querySelector('.ds-kids .ds-kids .ds.layer')]; })()"
+        )
+        assert group == ["ds-link", "a", 1, True]
         page.click("#add-btn")
         assert page.is_disabled("#role-events")  # nothing picked: no role to confirm
         page.evaluate(
@@ -271,7 +281,7 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
         doc = b"Planted\n\nDescription: planted points\n\nColumns:\n\nkind\n  Description: the planted type\n"
         chooser.value.set_files(files=[{"name": "doc.md", "mimeType": "text/markdown", "buffer": doc}])
         page.wait_for_selector(".ds-docs", timeout=20000)
-        assert page.inner_text("#upload-msg") == "Документ метаданих додано: описано 1 колонку датасету."
+        assert page.inner_text("#upload-msg") == ""  # the rail shows it: no success message
         with page.expect_file_chooser() as chooser:
             page.click(".ds-group[data-upload] .ds-doc >> nth=0")
         chooser.value.set_files(files=[{"name": "empty.md", "mimeType": "text/markdown", "buffer": b" \n"}])
@@ -285,7 +295,7 @@ def test_the_add_context_layer_action_stores_a_layer_and_runs_it_one_to_one_on_o
             page.click(".ds-group[data-upload] .ds-doc >> nth=0")
         chooser.value.set_files(files=[{"name": "note.txt", "mimeType": "text/plain", "buffer": "Кожен рядок — одна подія.".encode()}])
         page.wait_for_selector(".ds-docs", timeout=20000)
-        assert page.inner_text("#upload-msg") == "Документ метаданих додано: опис датасету." and "документ · текст" in page.inner_text(".ds-docs")
+        assert page.inner_text("#upload-msg") == "" and "документ · текст" in page.inner_text(".ds-docs")
         page.click(".ds-doc-x")
         page.wait_for_selector(".ds-docs", state="detached", timeout=20000)
         (layer,) = [b["upload_id"] for b in engine.ws.list_batches() if b["status"] == "LAYER"]

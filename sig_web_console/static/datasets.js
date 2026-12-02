@@ -103,7 +103,7 @@ function dsRow(b, label, busy, { neutral = false, layer = null, tools = "", sub 
   const del = running ? "" : binOf([b.dataset_id || b.batch_id], b.cross ? label : datasetName(b), busy, b.cross ? "Прибрати шар із цього датасету" : "Прибрати з бази знань", b.cross ? layer : "");
   return `<div class="ds${ready ? " clickable" : ""}${active ? " active" : ""}${layer ? " layer" : ""}${off ? " off" : ""}" data-ds="${esc(ready ? b.dataset_id : "")}">` +
     `<div class="ds-head">${layer ? `<span class="ds-glyph">${ICON.layer}</span>` : ""}<span class="ds-label">${name}${level}${staleChip(b)}${off ? chip("", "приховано") : ""}${state}</span>${tools}${hide}${del}</div>` +
-    (sub ? `<div class="ds-sub">${esc(sub)}</div>` : "") +
+    (sub ? `<div class="ds-sub" data-dev>${esc(sub)}</div>` : "") +
     `${rowBody(b, neutral)}</div>`;
 }
 
@@ -142,8 +142,7 @@ async function setDoc(upload, text) {
   try {
     const r = await api(`/api/datasets/${encodeURIComponent(upload)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ metadata: text ?? "" }) });
     const unmatched = !!r.metadata_unmatched;  // its columns, none the dataset's
-    setUploadMsg(text === null ? "Документ метаданих прибрано." : r.metadata_columns ? `Документ метаданих додано: описано ${plural(r.metadata_columns, "колонку", "колонки", "колонок")} датасету.`
-      : unmatched ? "Документ метаданих додано, але жодна його колонка не збіглася з колонками датасету." : "Документ метаданих додано: опис датасету.", unmatched);
+    setUploadMsg(unmatched ? "Документ метаданих додано, але жодна його колонка не збіглася з колонками датасету." : "", unmatched);  // success: the rail shows it
   } catch (e) { setUploadMsg(`Документ метаданих не прийнято: ${e.message}`, true); }
   await refreshBatches();
 }
@@ -154,13 +153,13 @@ function uploadTime(levels) {
   const b = levels.find((x) => x.time || x.time_selection); if (!b) return "";
   const sel = b.time_selection, others = sel ? sel.fits.filter((c) => c !== sel.chosen) : [];
   const text = b.time ? `час: ${b.time} · ${sel ? "авто" : "обрано"}` : "час: колонки з датами не знайдено · авто";
-  return `<div class="ds-src ds-time small">${esc(text + (others.length ? ` · також: ${others.join(", ")}` : ""))}</div>` +
-    (others.length ? `<div class="ds-note">Щоб узяти іншу колонку, завантажте файл знову з її назвою; це завантаження лишиться, доки його не прибрати.</div>` : "");
+  return `<div class="ds-src ds-time small" data-dev>${esc(text + (others.length ? ` · також: ${others.join(", ")}` : ""))}</div>` +
+    (others.length ? `<div class="ds-note" data-dev>Щоб узяти іншу колонку, завантажте файл знову з її назвою; це завантаження лишиться, доки його не прибрати.</div>` : "");
 }
 
 function uploadGroup(cards, busy) {
   /* an upload as a tree: its levels under its name (one level is the upload's row), each level's layer runs under it,
-     *+ Додати шар* under the level that can take one: its finest mined map */
+     *+ Додати шар* once under the whole upload, run on its finest mined map */
   const levels = cards.filter((b) => !b.cross), runs = cards.filter((b) => b.cross);
   const ready = levels.filter((b) => b.status === "READY").length, neutral = (b) => ready > 0 && emptyLevel(b);
   const lead = levels[0] || runs[0], host = levels.find((b) => b.linkable);  // finest first
@@ -169,8 +168,7 @@ function uploadGroup(cards, busy) {
   const layer = (r) => dsRow(r, runLayers(r), busy, { neutral: verdict(r), layer: r.cross[0], sub: ran(r) });
   const owner = (r) => levels.find((b) => b.level === r.level && b.status === "READY") || levels.find((b) => b.level === r.level);  // two readings of one level: the first READY one shows its runs
   const under = (b) => {
-    const kids = runs.filter((r) => owner(r) === b).map(layer).join("") +
-      (b === host ? `<button type="button" class="ds-link" data-link="${esc(host.batch_id)}">+ Додати шар</button>` : "");  // uploads.cross_state
+    const kids = runs.filter((r) => owner(r) === b).map(layer).join("");
     return kids ? `<div class="ds-kids">${kids}</div>` : "";
   };
   const astray = runs.filter((r) => !owner(r));  // a run whose level is gone
@@ -181,7 +179,8 @@ function uploadGroup(cards, busy) {
   const body = levels.length === 1 ? dsRow(levels[0], datasetName(levels[0]), busy, { tools: doc }) + timeLine + docLine + under(levels[0])
     : `<div class="ds-group-head"><span class="ds-name">${esc(name)}</span>${doc}${whole}</div>` + timeLine + docLine +
       (levels.length ? `<div class="ds-kids">${levels.map((b) => dsRow(b, (geoLevel(b) ? `мапа · рівень ${b.level}` : "таблиця") + (split ? ` · час: ${b.time || "без дати"}` : ""), busy, { neutral: neutral(b) }) + under(b)).join("")}</div>` : "");
-  return `<div class="ds-group" data-upload="${esc(lead.upload_id)}">${body}${astray.length ? `<div class="ds-kids">${astray.map(layer).join("")}</div>` : ""}</div>`;
+  const add = host ? `<button type="button" class="ds-link" data-link="${esc(host.batch_id)}">+ Додати шар</button>` : "";  // uploads.cross_state
+  return `<div class="ds-group" data-upload="${esc(lead.upload_id)}">${body}${astray.length ? `<div class="ds-kids">${astray.map(layer).join("")}</div>` : ""}${add}</div>`;
 }
 
 function renderTree(cards, busy) {
