@@ -512,6 +512,7 @@ def test_the_task_tells_only_what_its_insights_use():
         for t in ("count_<column>", "<column>_mode", "<column>_median", "late_share", "active_days", "context_<layer>_band", "share_<column>")
     )
     assert "`trust`" not in query and "contested" not in query  # no insight sent has a trust line
+    assert "A layer's points" not in query and "inside or concentrated in a zone first" not in query  # no layer sent, no insight the zone's own
     # one zone: nothing about several
     assert "overlap" not in query and "several zones" not in query and "side by side" not in query and "gone from the map" not in query
     # each rule in one place
@@ -562,6 +563,7 @@ def test_the_task_tells_only_what_its_insights_use():
     both = ask([found({"Z1": place("inside", 0.9, 0.3, 4.2), "Z2": place("map-wide", 0.1, 0.05, 1.0)})], focus=("Z1", "Z2"), zones=("Z1", "Z2"))
     assert both.startswith("Question, comparing zones Z1, Z2: Q?") and "`inside` = " in both and "`map-wide` = " in both and "`few`" not in both
     assert "the share of its events in the zone" in both and both.count("no trait of the zone") == 1
+    assert both.count(", the ones inside or concentrated in a zone first") == 1
     assert both.count("Zones may overlap: a cell can be listed for several.") == 1 and both.count("may lie in their common part only") == 1
     assert both.count("gives each zone's figures side by side") == 1 and both.count("is what they share") == 1
     # a conversation of two zones, a question about one: the file lists both, the question compares none
