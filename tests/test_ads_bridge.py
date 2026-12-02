@@ -242,12 +242,12 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
     with serve(upstream(seen, polls=3, flaky=2)) as url, TestClient(create_app(settings(url))) as client:  # two bad status reads, read again
         assert client.get("/api/ads/health").json()["ok"]
         parts = client.post("/api/ads/preview", json=ask | {"question": "Q?"}).json()["parts"]
-        assert [p["kind"] for p in parts] == ["primer", "frame", "user", "data", "insights", "guidance"] and parts[2]["text"] == "Q?"
-        assert parts[1]["text"] == "Analyse the area of interest (AOI) Z1: " and "(after the ask)" in parts[4]["text"]
+        assert [p["kind"] for p in parts] == ["frame", "user", "data", "primer", "insights", "guidance"] and parts[1]["text"] == "Q?"
+        assert parts[0]["text"] == "Question, about zone Z1: " and "(after the ask)" in parts[4]["text"]
         # the rules a figure follows are the task's; what each table is, the dictionary's, once. The preview has the zone
         # rule alone: the time rule names the table's time column, which the ask learns from the table's export
-        assert "A row of this question's tables is in a zone when its h3_r8 is listed for that zone" in parts[3]["text"]
-        assert "Time:" not in parts[3]["text"] and not any(f in p["text"] for p in parts for f in files)
+        assert "A row of this question's tables is in a zone when its h3_r8 is listed for that zone" in parts[2]["text"]
+        assert "Time:" not in parts[2]["text"] and not any(f in p["text"] for p in parts for f in files)
 
         started = client.post("/api/ads/jobs", json=ask)
         assert started.status_code == 202
@@ -289,22 +289,23 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         assert "O3 · Z1: map-wide (10% of its events, 5% of the zone's events, x1.0 the map's rate)" in query
         assert "file: other.csv (another dataset of the graph" in query and query.count("another dataset of the graph") == 1
         assert "O4 · Z1: place not measured" in query and "level: the table level of the base table's file" in query and query.count("  level: ") == 1
-        assert "`map-wide` (in the zone at about the map's rate" in query and "Shared (" not in query  # one zone: nothing to share
+        assert "`map-wide` = in the zone at about the map's rate" in query and "Shared (" not in query  # one zone: nothing to share
+        assert "`few`" not in query and "`elsewhere`" not in query  # the legend tells the classes these insights have
         assert f"- {files[1]} (bars.csv, only its rows where kind=bar): a context layer" in tables_md
         assert "h3_r8, h3_r7, h3_r6" not in query + tables_md  # the cell columns and their levels are the engine's profile
         # what an answer depends on rides the task, which ADS never trims or refuses: how the time column reads, what the
         # zones' file holds and when a row is in a zone (by its listed cell; the file lists zones alone), the layer rule
-        assert "Time: seen_at in events_dsa_r8.csv" in query and "every zone of this conversation (Z1; drawn by the user" in query
+        assert "Time: seen_at in events_dsa_r8.csv" in query and "every zone of this conversation (Z1), one row per cell" in query
         assert "zone_cells.csv lists the cells of every zone of this conversation" in query and "one row per cell: zone_id, h3_r8" in query
-        assert "The zones are areas of the map, not its bounds: the map is every row of the tables, in a zone or in none." in query
+        assert "The map is every row of the tables, in a zone or in none: a zone is an area of the map, not its bounds." in query
         sent = query + tables_md + seen["files"]["metadata.md"]
-        rules = ("is in a zone when its h3_r8 is listed for that zone", "has no cell and is in no zone", "Zones may overlap: a cell can be listed", "never sum a layer's count",
-                 "group by its calendar date", "A period the question names bounds every figure")  # fmt: skip
-        kept = ("a cell without rows is listed too", "one may be gone from the map by now", "A context layer adds no events and no metrics of its own",
-                "gives each zone's figures side by side")  # fmt: skip
+        rules = ("is in a zone when its h3_r8 is listed for that zone", "has no cell and is in no zone", "never sum a layer's count",
+                 "group by its calendar date", "A period the question names bounds every figure", "Do not recompute", "word for word")  # fmt: skip
+        kept = ("a cell without rows is listed too", "A context layer adds no events and no metrics of its own")
         for once in (*rules, *kept):
             assert sent.count(once) == 1, once
-        assert all(rule in query for rule in rules) and kept[2] in tables_md
+        assert all(rule in query for rule in rules) and kept[1] in tables_md
+        assert not any(several in sent for several in ("Zones may overlap", "side by side", "is what they share"))  # one zone asked, one drawn
         # that tables join on their cell columns is the engine's own line (its join matrix), not the caller's
         gone = ("grid_disk", "cell_area", "Comparison groups", "adjacent", "aoi_zone", "df_zones", "zones.csv", "polygon", "left-join", "_ring", "row_id",
                 "Zone lists", "cells=", "(NaN", "joining on the cell id", "share no key", "proximity is not causation", "df_events", "credibility 1 confirmed")  # fmt: skip
@@ -331,12 +332,16 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         assert job["stage"] == "done" and job["session_id"] == SID and seen["sessions"] == 1 and "closed" not in seen
         assert seen["uploads"][5:] == ["zone_cells.csv", "tables.md", "metadata.md"] and len(seen["rows"]) == 2  # the tables went once
         assert "No table of this question has a document" in seen["files"]["metadata.md"]
-        assert "every zone of this conversation (Z1, Z2; drawn by the user" in seen["query"]
+        assert "every zone of this conversation (Z1, Z2), one row per cell" in seen["query"]
+        # two zones drawn and asked: what several zones add is said now, each once
+        assert all(
+            seen["query"].count(s) == 1 for s in ("Zones may overlap: a cell can be listed for several.", "side by side", "is what they share")
+        )
         # every zone of the conversation, and nothing else: no list of the cells around a zone
         assert {line.split(",")[0] for line in seen["files"]["zone_cells.csv"].splitlines()[1:]} == {"Z1", "Z2"}
         assert "deleted" not in seen  # the zones' file is replaced, never deleted, while a zone is asked
         query = seen["query"]
-        assert query.count("Compare the areas of interest Z2, Z1: ") == 1
+        assert query.count("Question, comparing zones Z2, Z1: ") == 1
         # each zone's own first (5 each), every finding placed in both zones; Z2's P1 is not Z1's P1
         assert [i["pattern_id"] for i in job["insights"]] == ["P-Q1", "P-P1", "P-P5", "P-P2", "P-P4"]
         assert "O1 · Z2: inside (95% of its events, 50% of the zone's events, x6.0 the map's rate); Z1: outside" in query
@@ -346,7 +351,7 @@ def test_a_conversation_asks_ads_in_one_session_and_sends_a_table_once():
         assert summary in query
         lone = ask | {"session_id": SID, "zones": two["zones"]}  # Z2 is the conversation's, the question is about Z1 alone
         lone_query = finished(client, client.post("/api/ads/jobs", json=lone).json()["job_id"])["ads_query"]
-        assert lone_query.count("Analyse the area of interest (AOI) Z1: ") == 1 and "every zone of this conversation (Z1, Z2;" in lone_query
+        assert lone_query.count("Question, about zone Z1: ") == 1 and "every zone of this conversation (Z1, Z2)" in lone_query
         # the counts are asked for the question's zone alone, the cell lists for every zone of the conversation
         assert [z["id"] for z in seen["zone_counts"][-1][1]["zones"]] == ["Z1"]
         assert [z["id"] for z in seen["zone_cells"][-1][1]["zones"]] == ["Z1", "Z2"]
@@ -411,8 +416,9 @@ def test_a_layer_goes_as_a_context_table():
         assert "context_bars_band counts per cell with its six neighbours, only its points within 2031-03-01..2031-03-31" in tables_md
         assert "a context layer of the main table" in tables_md and "context layer" not in query.split("Established insights")[0]
         assert "a row with an empty h3_r8 has no cell and is in no zone" in query and "NaN" not in query + tables_md
-        # the comparison rule is the task's guidance, and only a question with a layer has it
-        assert "(the zones; with and without layer points), not tables of raw cell ids; never sum a layer's count over event rows." in query
+        # the layer's counting rule is one of the data's lines and its comparison groups one of the rules: only a question with a layer has them
+        assert "(the zones; with and without layer points), not tables of raw cell ids." in query
+        assert "- A layer's points count once per cell: never sum a layer's count over event rows." in query.split("Established insights")[0]
         assert [task._groups(z, lay) for z, lay in ((True, False), (False, True), (False, False))] == [
             " (the zones)",
             " (with and without layer points)",
@@ -451,8 +457,8 @@ def test_a_question_needs_no_zone():
         ]  # no zones file
         assert "zone_cells" not in seen  # nor their cells
         query = job["ads_query"]
-        assert query.count("Analyse the whole map") == 1 and "zone_cells" not in query and "O1 · in zone" not in query and "\nO1\n" in query
-        assert "- Report figures for groups of cells, not tables of raw cell ids." in query and "layer" not in query.split("Guidance:")[1]
+        assert query.count("Question, about the whole map") == 1 and "zone_cells" not in query and "O1 · in zone" not in query and "\nO1\n" in query
+        assert "3. Report figures for groups of cells, not tables of raw cell ids." in query and "layer" not in query.split("Rules:")[1]
         assert "`map-wide`" not in query and "Zone lists" not in query and "how it lies in each zone" not in query  # no zone sentence
         assert "# Уся мапа: методика" in seen["prompt"]
         two = ask | {"session_id": SID, "question": "А по місяцях?"}  # a follow-up of a conversation without zones
@@ -467,8 +473,115 @@ def test_a_question_needs_no_zone():
         job = finished(client, client.post("/api/ads/jobs", json=kept).json()["job_id"])
         assert job["stage"] == "done" and seen["uploads"][-2:] == ["tables.md", "metadata.md"] and len(seen["zone_cells"]) == 1
         assert seen["deleted"] == [f"/workspace/{SID}/zone_cells.csv"] and "zone_cells.csv" not in seen["files"]
-        assert job["ads_query"] == query and "Analyse the whole map (every row of the tables): " in query
+        assert job["ads_query"] == query and query.startswith("Question, about the whole map (every row of the tables): ")
         assert "# Уся мапа: методика" in seen["prompt"] and "- Зону не задано: питання стосується всіх рядків таблиць." in seen["prompt"]
+
+
+def found(
+    places: dict[str, Any],
+    scope: str = "lisa_points is no cluster",
+    shift: str = "points: strong increase, +2.1 sd (median 9 vs 3 overall)",
+    **more: Any,
+) -> dict[str, Any]:
+    """One finding as the task takes it (``merge_findings``): its condition, one shift and how it lies in each asked zone."""
+    base = {"pattern_id": "P", "dataset_id": "ds-a", "level": "H3 resolution 8", "filename": "events.csv", "credibility": 6, "layer": ""}
+    return base | {"scope": scope, "shift": [shift], "validation": "adjusted p 0.001", "trust": "", "places": places} | more
+
+
+def test_the_task_tells_only_what_its_insights_use():
+    """The task opens with the question and says each thing once: a rule in one place, and of the legend only the
+    classes, terms and lines the insights sent have. No insight: no legend and no rule about one."""
+    tables = name_tables([TABLES[0] | {"time": "seen_at"}])
+    few = found({"Z1": place("few", 0.0, 1.0, 11.4)}, scope="lisa_points is no cluster and neighbours_points_band is q1")
+
+    def ask(findings: list[dict[str, Any]] | None, focus: tuple[str, ...] = ("Z1",), zones: tuple[str, ...] = ("Z1",)) -> str:
+        return "".join(p["text"] for p in task.build_query_parts("Q?", tables, list(focus), list(zones), findings))
+
+    query = ask([few])
+    assert query.startswith("Question, about zone Z1: Q?\n\nThe data:\n")
+    heads = [query.index(h) for h in ("The data:", "Established insights:", "\nO1 · Z1: few\n", "Rules:")]
+    assert heads == sorted(heads)  # the question, what the data is, the insights with their legend, the rules
+    # a class that says nothing can be told carries no figure to read; only the classes present are explained
+    assert "`few` = too few of its events in the zone to tell" in query and "x11.4" not in query and "100%" not in query
+    assert not any(f"`{fit}`" in query for fit in ("inside", "concentrated", "map-wide", "elsewhere", "outside", "place not measured"))
+    assert "the share of its events in the zone" not in query  # no line of these insights carries the three figures
+    # the terms these insights use, a neighbours band with the counter it sums; no other
+    assert all(t in query for t in ("lisa_points = ", "neighbours_<counter>_band q1…q4 = ", "points = events in the cell"))
+    assert not any(
+        t in query
+        for t in ("count_<column>", "<column>_mode", "<column>_median", "late_share", "active_days", "context_<layer>_band", "share_<column>")
+    )
+    assert "`trust`" not in query and "contested" not in query  # no insight sent has a trust line
+    assert "A layer's points" not in query and "inside or concentrated in a zone first" not in query  # no layer sent, no insight the zone's own
+    # one zone: nothing about several
+    assert "overlap" not in query and "several zones" not in query and "side by side" not in query and "gone from the map" not in query
+    # each rule in one place
+    once = (
+        "Do not recompute",
+        "word for word",
+        "not of a median",
+        "is in a zone when its h3_r8 is listed",
+        "not its bounds",
+        "navigation",
+        "by its id",
+        "Established insights'",
+    )
+    assert [query.count(rule) for rule in once] == [1] * len(once), [(rule, query.count(rule)) for rule in once]
+    gone = (
+        "Read this first",
+        "not a suggestion",
+        "computed and validated",
+        "with your own computations",
+        "breakdowns",
+        "area of interest",
+        "AOI",
+        "subgroup",
+    )
+    assert not any(word in query for word in gone), [word for word in gone if word in query]
+    assert "The map is every row of the tables" in query.split("zone_cells.csv")[0]  # what a zone is to the map, before its file
+
+    # every term by what marks it in a condition or a metric's name; a shift's own words (median a vs b, moderate) mark none
+    marks = {
+        "count kind bar: mild increase, +0.5 sd (median 2 vs 1 overall)": "count_<column>_<value> = ",
+        "share kind bar: mild increase, +0.5 sd (median 0.2 vs 0.1 overall)": "share_<column>_<value> = ",
+        "kind mode: moderate increase, +1.5 sd (median 2 vs 1 overall)": "<column>_mode = ",
+        "depth median: mild increase, +0.5 sd (median 2 vs 1 overall)": "<column>_median = ",
+        "seen at late share: mild increase, +0.5 sd (median 1 vs 0.5 overall)": "<time>_late_share ",
+        "seen at active days: mild increase, +0.5 sd (median 9 vs 3 overall)": "<time>_active_days = ",
+    }
+    plain = ask([found({}, scope="kind is bar", shift="depth: moderate increase, +1.5 sd (median 2 vs 1 overall)")], focus=(), zones=())
+    assert "SIG's terms" not in plain and "The line after the id" not in plain  # a column's own condition and metric: no term to tell
+    for shift, term in marks.items():
+        told = ask([found({}, scope="kind is bar", shift=shift)], focus=(), zones=()).split("SIG's terms: ")[1].split("\n")[0]
+        assert told.startswith(term) and "; " not in told, (shift, told)  # that term alone
+    assert "context_<layer>_band = " in ask([found({}, scope="context_bars_band is q4")], focus=(), zones=())
+
+    # a trust line brings its reading and what a contested insight asks of the report, once
+    trusted = ask([few | {"trust": "source F; another source contradicts it"}])
+    assert trusted.count("`trust` is how far the insight's source is confirmed") == 1 and trusted.count("contested") == 1
+    # several zones: the classes of each, the figures' reading, and what several zones add
+    both = ask([found({"Z1": place("inside", 0.9, 0.3, 4.2), "Z2": place("map-wide", 0.1, 0.05, 1.0)})], focus=("Z1", "Z2"), zones=("Z1", "Z2"))
+    assert both.startswith("Question, comparing zones Z1, Z2: Q?") and "`inside` = " in both and "`map-wide` = " in both and "`few`" not in both
+    assert "the share of its events in the zone" in both and both.count("no trait of the zone") == 1
+    assert both.count(", the ones inside or concentrated in a zone first") == 1
+    assert both.count("Zones may overlap: a cell can be listed for several.") == 1 and both.count("may lie in their common part only") == 1
+    assert both.count("gives each zone's figures side by side") == 1 and both.count("is what they share") == 1
+    # a conversation of two zones, a question about one: the file lists both, the question compares none
+    lone = ask([few], zones=("Z1", "Z2"))
+    assert "every zone of this conversation (Z1, Z2)" in lone and "a cell can be listed for several" in lone and "side by side" not in lone
+
+    # no insight: nothing to read and nothing to forbid; the figures' rule stays
+    none = ask([])
+    assert (
+        "SIG has no insights for these zones." in none
+        and "cells where" not in none
+        and "recomput" not in none
+        and "'Established insights'" not in none
+    )
+    assert none.rstrip().endswith("Report figures for groups of cells (the zones), not tables of raw cell ids.")
+    # the preview, before the ask: the question, the data and the rules, the insights and their legend to come
+    preview = ask(None)
+    assert "(after the ask)" in preview and "`cells where` is the condition" in preview and "SIG's terms" not in preview and "recomput" in preview
 
 
 def test_the_bridges_copies_of_the_kernel_agree_with_it():
@@ -642,9 +755,9 @@ def test_the_console_asks_ads_about_a_drawn_zone(cfg, points_csv):
                 page.wait_for_function("$('ads-preview').textContent.includes('Скільки подій у зоні?') && !$('ads-send').disabled")
                 assert "(after the ask)" in page.text_content("#ads-preview")  # folded: read, not shown
                 page.uncheck("#ads-zones input")  # no zone ticked: the whole map's question
-                page.wait_for_function("$('ads-preview').textContent.includes('Analyse the whole map') && !$('ads-send').disabled")
+                page.wait_for_function("$('ads-preview').textContent.includes('about the whole map') && !$('ads-send').disabled")
                 page.check("#ads-zones input")
-                page.wait_for_function("!$('ads-preview').textContent.includes('Analyse the whole map')")
+                page.wait_for_function("!$('ads-preview').textContent.includes('about the whole map')")
                 page.fill("#question", "Скільки подій у зоні?")  # the box's text, which the form took
                 page.click("#ads-send")
                 page.wait_for_function("S.tab === 'ads' && S.chat.at(-1).ads && S.chat.at(-1).ads.stage === 'done'", timeout=30000)
