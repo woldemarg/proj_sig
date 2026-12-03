@@ -32,7 +32,7 @@
 | стандартна похибка медіани | `_MEDIAN_SE_FACTOR = 1.2533 · 1.4826` | `subgroup_miner/discovery.py` | та сама алгебра в `R_t` згладжувача |
 | згладжування, екстремуми | немає | — | «нове»: `rts_smooth`, `detect_events` (~40 рядків numpy, чисті функції) |
 | дата в питанні | немає (`ParsedQuery`: text, targets, direction, conditions, covariance, grounding) | `graph_query_engine/question.py` | «нове»: поле `when` (ISO-форми) + `SEED_TIME_WEIGHT` за зразком `SEED_PLACE_WEIGHT` (0.35, `seeds.py`) |
-| вузьке місце H5 | категоріальні колонки лишаються Arrow-рядками; `pysubgroup` `covers` платить ~половину прогону в `to_numpy`/`take` | `vendor/eda/main_upd.step1_profile_data` (`data_safe`) | конвертація в object/коди один раз на кадр (слайс 0) |
+| вузьке місце H5 | категоріальні колонки лишаються Arrow-рядками; `covers` селектора платить ~половину прогону в `to_numpy`/`take` | `vendor/eda/main_upd.step1_profile_data` (`data_safe`) | конвертація в object/коди один раз на кадр (слайс 0) |
 | модель ланцюгів M13 | вікна-батчі, відомі правила, згортка, `EVOLVES_TO`, `representatives` | `subgroup_miner/temporal.py`, `core/temporal.py`, `graph_query_engine/temporal.py` | **видаляється** на цій гілці (не обходиться — видаляється) |
 
 ---

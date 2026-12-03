@@ -21,7 +21,7 @@ The benchmark in [10.3](10_verification.md#103-hypothesis-benchmark) measures ex
 | # | Stage | What happens | Hands on | Chapter |
 |---|---|---|---|---|
 | 1 | Ingestion | a CSV/TSV/Parquet file is validated, number-coded columns optionally become categories, numeric columns optionally become quantile bands; a content-addressed dataset id is assigned | `DataFrame` + `dataset_id` | [2](02_discovery.md) |
-| 2 | Discovery | the vendored automatic-EDA engine screens 2- and 3-attribute subgroups for robust median shifts and correlation changes; duplicate cohorts are merged before the expensive bootstrap validation | validated candidates | [2](02_discovery.md) |
+| 2 | Discovery | the automatic-EDA engine screens 2- and 3-attribute subgroups for robust median shifts and correlation changes; duplicate cohorts are merged before the expensive bootstrap validation | validated candidates | [2](02_discovery.md) |
 | 3 | Insights | candidates become typed `Insight` records; a fixed rule set keeps the significant, stable shifts and the material correlation changes; each gets an `insight_weight` in [0.05, 1] | kept insights | [3](03_insights.md) |
 | 4 | Representation | each insight gets a canonical text form and a 1152-d vector composed from three embedded blocks: scope, target and a *signed* phenomenon | unit vectors | [4](04_representation.md) |
 | 5 | Latent anchors | vectors stream into a self-organising dictionary of centroids (lac): assignment, orphan buffer, OMP extraction, soft merge, mutual-kNN links | anchors + memberships | [5](05_latent_anchors.md) |
@@ -32,12 +32,12 @@ The benchmark in [10.3](10_verification.md#103-hypothesis-benchmark) measures ex
 Stages 1–6 run once per uploaded file as one atomic *batch* ([9. Operations](09_operations.md)); stage 7 runs per question.
 
 ```text
- file ──► ingestion ──► discovery (vendored EDA) ──► insights: selection + weight
+ file ──► ingestion ──► discovery (EDA engine) ────► insights: selection + weight
                                                           │
                               canonical text ──► tripartite vector (scope ; target ; signed phenomenon)
                                     │                         │
    structural plane                 │                         ▼
-   SPECIALIZES / SIBLING /          │           latent plane: anchors (vendored lac)
+   SPECIALIZES / SIBLING /          │           latent plane: anchors (lac engine)
    CONTRASTS            ◄───────────┘           ACTIVATES (insight → anchor), RELATED_TO / CO_OCCURS (anchor ↔ anchor)
                     │                                         │
                     └──────► graph snapshot + journals + state (+ Neo4j mirror) ◄┘
@@ -76,11 +76,11 @@ Every chapter follows the same object through its stage. The demo dataset (`reta
 
 | Part | Origin | In this repository |
 |---|---|---|
-| Statistical discovery (profiling, macro screen, search space, robust shifts, EMM correlation divergence, volume utility, bootstrap, confounders) | the eda project: `scripts/main_upd.py` ([provenance](../subgroup_miner/vendor/PROVENANCE.md)) | vendored as `subgroup_miner/vendor/eda/main_upd.py`; called step by step from `subgroup_miner/discovery.py` |
-| Dynamic ontology (concept store, EMA with inertia, adaptive threshold, orphan buffer, OMP K-sweep, soft merge, mutual kNN, metrics); the chunk journal; the projection of lac's prosphera sphere | the lac project: `v2_orchestrator/`, `v1_single_pass/visualisation/` ([provenance](../attractor_topology/vendor/PROVENANCE.md)) | the ontology vendored as `attractor_topology/vendor/lac/`, driven by `attractor_topology/ontology.py`; the journal vendored as `insight_graph_service/core/chunk_journal.py`; the projection recomputed in `insight_graph_service/server/views.py` |
+| Statistical discovery (profiling, macro screen, search space, robust shifts, EMM correlation divergence, volume utility, bootstrap, confounders) | the eda project: `scripts/main_upd.py` ([provenance](../subgroup_miner/vendor/PROVENANCE.md)) | the EDA engine `subgroup_miner/vendor/eda/main_upd.py`, maintained here; called step by step from `subgroup_miner/discovery.py` |
+| Dynamic ontology (concept store, EMA with inertia, adaptive threshold, orphan buffer, OMP K-sweep, soft merge, mutual kNN, metrics); the chunk journal; the projection of lac's prosphera sphere | the lac project: `v2_orchestrator/`, `v1_single_pass/visualisation/` ([provenance](../attractor_topology/vendor/PROVENANCE.md)) | the attractor engine `attractor_topology/vendor/lac/`, driven by `attractor_topology/ontology.py`, and the journal `insight_graph_service/core/chunk_journal.py`, both maintained here; the projection recomputed in `insight_graph_service/server/views.py` |
 | Everything else | new | adapter, insight model, selection, weight and admission, canonical text, encoder, structural lattice, graph compiler, persistence, retrieval, evidence, narrator and citation check, LLM model broker, web console, model provisioning, tests |
 
-Every divergence of the vendored code from its origin is listed in its `PROVENANCE.md`: [`subgroup_miner/vendor/PROVENANCE.md`](../subgroup_miner/vendor/PROVENANCE.md), [`attractor_topology/vendor/PROVENANCE.md`](../attractor_topology/vendor/PROVENANCE.md) and [`insight_graph_service/core/PROVENANCE.md`](../insight_graph_service/core/PROVENANCE.md). The embedding model lives in `models/` (provisioned and verified by `python -m insight_graph_service.core.model_store`), the data in `data/` (`housing.csv` is a local copy); both folders are local and git-ignored. The demo dataset is generated in code (`insight_graph_service/core/demo.py`). At run time the repository needs nothing outside itself (`tests/test_self_contained.py`).
+The origin of this code and how it came to differ from its originals are recorded in the `PROVENANCE.md` files: [`subgroup_miner/vendor/PROVENANCE.md`](../subgroup_miner/vendor/PROVENANCE.md), [`attractor_topology/vendor/PROVENANCE.md`](../attractor_topology/vendor/PROVENANCE.md) and [`insight_graph_service/core/PROVENANCE.md`](../insight_graph_service/core/PROVENANCE.md). The embedding model lives in `models/` (provisioned and verified by `python -m insight_graph_service.core.model_store`), the data in `data/` (`housing.csv` is a local copy); both folders are local and git-ignored. The demo dataset is generated in code (`insight_graph_service/core/demo.py`). At run time the repository needs nothing outside itself (`tests/test_self_contained.py`).
 
 ## 1.6 Module map
 
@@ -149,6 +149,6 @@ The design started from [`docs/init_concepts/latent_insight_graph_architecture.m
 
 ## 1.9 Scope and status
 
-In scope: the four libraries and their vendored engines, the graph service with its local persistence and the optional Neo4j mirror, the narrator, the LLM model broker, the web console, model provisioning, and a Docker Compose setup of the services ([12.5](12_architecture.md#125-containers-and-start-order)). Out of scope: authentication, multi-user concurrency, distributed processing, model training, and migrating a workspace to a new representation version (it is reset and ingested again, [6.5](06_graph_and_storage.md#65-versions-degraded-start-and-reset)).
+In scope: the four libraries with their discovery and attractor engines, the graph service with its local persistence and the optional Neo4j mirror, the narrator, the LLM model broker, the web console, model provisioning, and a Docker Compose setup of the services ([12.5](12_architecture.md#125-containers-and-start-order)). Out of scope: authentication, multi-user concurrency, distributed processing, model training, and migrating a workspace to a new representation version (it is reset and ingested again, [6.5](06_graph_and_storage.md#65-versions-degraded-start-and-reset)).
 
 Implemented and tested: the test suite ([10.1](10_verification.md#101-test-map)) passes, including the real embedding model and a headless browser. The demo runs `84 cohorts → 50 validated → 28 insights → 4 anchors` in about 13 s including the one-off model load. The end-to-end flow has been run live against Gemma 4 on OpenRouter (5 of 5 answers grounded, 0 unknown citations, measured on 2026-10-01, [7.7](07_question_answering.md#77-measured-behaviour)) and the Neo4j mirror is checked against a real Neo4j container by `scripts/compose_check.py` ([10.5](10_verification.md#105-quality-gate-and-container-check)).

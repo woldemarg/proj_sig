@@ -1,10 +1,14 @@
-import pandas as pd
-import numpy as np
+from __future__ import annotations
+
 import itertools
+import warnings
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+import numpy as np
+import pandas as pd
 from scipy.spatial.distance import jensenshannon
-import warnings
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
@@ -22,7 +26,7 @@ _MAD_FROM_MEAN_ABS_DEV = 0.6745 / 0.7979
 ROBUST_Z_CAP = 10.0
 
 
-def calculate_mad(series):
+def calculate_mad(series: pd.Series | np.ndarray) -> float:
     """Median Absolute Deviation as the robust scale of a metric.
 
     When more than half of the values tie (zero-inflated or heavily discretised
@@ -40,15 +44,16 @@ def calculate_mad(series):
     return float(mad)
 
 
-def robust_z_score(local_median, global_median, global_mad, epsilon=1e-6):
+def robust_z_score(local_median: float, global_median: float, global_mad: float, epsilon: float = 1e-6) -> float:
     """Scale-invariant robust effect size |median_local - median_global| / sigma_hat with
     sigma_hat = MAD / 0.6745 (normal-consistent), capped at ROBUST_Z_CAP."""
     return min(0.6745 * abs(local_median - global_median) / (global_mad + epsilon), ROBUST_Z_CAP)
 
 
-def volume_preference_score(p):
+def volume_preference_score(p: float) -> float:
     """sqrt(p) * (1 - p): favours moderate, actionable groups (peaks at p = 1/3, 0 at p = 0 and 1)."""
-    return np.sqrt(p) * (1 - p)
+    score: float = np.sqrt(p) * (1 - p)
+    return score
 
 
 @dataclass(frozen=True)
@@ -59,51 +64,55 @@ class EqualitySelector:
     attribute_value: Any
 
     @property
-    def selectors(self):
+    def selectors(self) -> tuple[EqualitySelector, ...]:
         return (self,)
 
-    def covers(self, data):
-        return data[self.attribute_name].to_numpy() == self.attribute_value
+    def covers(self, data: pd.DataFrame) -> np.ndarray:
+        mask: np.ndarray = data[self.attribute_name].to_numpy() == self.attribute_value
+        return mask
 
-    def __str__(self):
+    def __str__(self) -> str:
         value = self.attribute_value
-        return f"{self.attribute_name}=='{value}'" if isinstance(value, (str, bytes)) else f"{self.attribute_name}=={value}"
+        return f"{self.attribute_name}=='{value!s}'" if isinstance(value, (str, bytes)) else f"{self.attribute_name}=={value}"
 
 
 @dataclass(frozen=True)
 class Conjunction:
     """Selectors that all hold; written as their strings, sorted, joined by `` AND `` (pysubgroup 0.7.7's form)."""
 
-    selectors: tuple
+    selectors: tuple[EqualitySelector, ...]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return " AND ".join(sorted(str(s) for s in self.selectors))
 
 
-def extract_dimension_attrs(selector):
+def extract_dimension_attrs(selector: EqualitySelector | Conjunction) -> set[str]:
     """The attribute names of a selector or a conjunction."""
     return {s.attribute_name for s in selector.selectors}
 
 
-def subgroup_from_indices(data, row_indices):
+def subgroup_from_indices(data: pd.DataFrame, row_indices: np.ndarray) -> pd.DataFrame:
     """Resolve a subgroup slice from compact row index storage."""
     return data.iloc[row_indices]
 
 
-def rank_correlation(ranks):
+def rank_correlation(ranks: np.ndarray) -> np.ndarray:
     """Correlation matrix of the metrics' global ranks over the given rows: Spearman's association on the rank
     scale the whole table set once, so one tail value cannot dominate a subgroup's correlation the way it does
     Pearson's. NaN where a metric is constant (or undefined) on the rows."""
+    corr: np.ndarray
     if np.isnan(ranks).any():
-        return pd.DataFrame(ranks).corr().to_numpy()
+        corr = pd.DataFrame(ranks).corr().to_numpy()
+        return corr
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.corrcoef(ranks, rowvar=False)
+        corr = np.corrcoef(ranks, rowvar=False)
+        return corr
 
 
 # ==========================================
 # STEP 1: Ingestion & Semantic Profiling
 # ==========================================
-def step1_profile_data(data, keep=frozenset()):
+def step1_profile_data(data: pd.DataFrame, keep: frozenset[str] = frozenset()) -> dict[str, Any]:
     """``keep``: metrics never dropped as redundant (local repair: the per-type counters a run asks for and their
     shares — a rare type is 0 in most rows by count and by share, so the two rank together and the counter, the
     run's question, was dropped)."""
@@ -114,15 +123,12 @@ def step1_profile_data(data, keep=frozenset()):
     identifiers = [
         col
         for col in data_safe.columns
-        if data_safe[col].nunique() == data_safe[col].dropna().shape[0]
-        and not pd.api.types.is_float_dtype(data_safe[col])
+        if data_safe[col].nunique() == data_safe[col].dropna().shape[0] and not pd.api.types.is_float_dtype(data_safe[col])
     ]
     data_safe = data_safe.drop(columns=identifiers)
 
     numerics = data_safe.select_dtypes(include=[np.number]).columns.tolist()
-    categoricals = data_safe.select_dtypes(
-        include=["object", "category", "bool", "string"]
-    ).columns.tolist()
+    categoricals = data_safe.select_dtypes(include=["object", "category", "bool", "string"]).columns.tolist()
 
     for col in categoricals:
         data_safe[col] = data_safe[col].astype(str)
@@ -160,12 +166,8 @@ def step1_profile_data(data, keep=frozenset()):
         # the association measure of the whole engine is the rank correlation (see rank_correlation): ranked once
         ranked = data_safe[valid_nums].rank()
         init_corr = ranked.corr().abs()
-        upper_tri = init_corr.where(
-            np.triu(np.ones(init_corr.shape), k=1).astype(bool)
-        )
-        nums_to_drop = [
-            col for col in upper_tri.columns if col not in keep and any(upper_tri[col] > 0.95)
-        ]
+        upper_tri = init_corr.where(np.triu(np.ones(init_corr.shape), k=1).astype(bool))
+        nums_to_drop = [col for col in upper_tri.columns if col not in keep and any(upper_tri[col] > 0.95)]
         valid_nums = [n for n in valid_nums if n not in nums_to_drop]
         values = data_safe[valid_nums].to_numpy(dtype=float)
         ranks = ranked[valid_nums].to_numpy(dtype=float)  # a subgroup's correlation is read on this scale
@@ -189,7 +191,7 @@ def step1_profile_data(data, keep=frozenset()):
 # ==========================================
 # STEP 2: Macro Grouping
 # ==========================================
-def step2_evaluate_macro_groupings(profile, min_categories=0):
+def step2_evaluate_macro_groupings(profile: dict[str, Any], min_categories: int = 0) -> list[str]:
     """min_categories > 0 backfills the strongest sub-median categories so the
     conjunction search space (2-/3-conjunctions) is not empty on narrow schemas."""
     data = profile["data_safe"]
@@ -225,15 +227,9 @@ def step2_evaluate_macro_groupings(profile, min_categories=0):
     if df_macro.empty:
         return []
 
-    category_power = (
-        df_macro.groupby("category")["power"]
-        .mean()
-        .sort_values(ascending=False)
-    )
+    category_power = df_macro.groupby("category")["power"].mean().sort_values(ascending=False)
     dynamic_power_threshold = category_power.median()
-    selected = category_power[
-        category_power > dynamic_power_threshold
-    ].index.tolist()[:6]
+    selected: list[str] = category_power[category_power > dynamic_power_threshold].index.tolist()[:6]
     if len(selected) < min_categories:
         selected = category_power.index.tolist()[:min_categories]
     return selected
@@ -242,15 +238,13 @@ def step2_evaluate_macro_groupings(profile, min_categories=0):
 # ==========================================
 # STEP 3: Dynamic Action Space
 # ==========================================
-def step3_generate_search_space(profile, top_categories, compute_budget=5000):
+def step3_generate_search_space(profile: dict[str, Any], top_categories: list[str], compute_budget: int = 5000) -> list[Conjunction]:
     data = profile["data_safe"]
     base_selectors = []
     level_share = {}
 
     for col in top_categories:
-        val_frequencies = (
-            data[col].value_counts(normalize=True).sort_values(ascending=False)
-        )
+        val_frequencies = data[col].value_counts(normalize=True).sort_values(ascending=False)
         # keep every level up to and including the one that crosses 95 % cumulative mass;
         # only the long tail beyond it is dropped (a 60/40 column keeps both levels)
         cumulative_mass = val_frequencies.cumsum()
@@ -262,26 +256,21 @@ def step3_generate_search_space(profile, top_categories, compute_budget=5000):
                 base_selectors.append(EqualitySelector(col, val))
                 level_share[(col, val)] = float(val_frequencies[val])
 
-    def expected_share(conj):
+    def expected_share(conj: Conjunction) -> float:
         # independence approximation of the subgroup size: pairs with a tiny expected
         # support fail the pass-1 size screen anyway, so they are the first to give way
         # when the search space exceeds the budget
         return float(np.prod([level_share[(s.attribute_name, s.attribute_value)] for s in conj.selectors]))
 
-    search_vectors = []
-    combo_2d = [
-        Conjunction((s1, s2))
-        for s1, s2 in itertools.combinations(base_selectors, 2)
-        if s1.attribute_name != s2.attribute_name
-    ]
+    search_vectors: list[Conjunction] = []
+    combo_2d = [Conjunction((s1, s2)) for s1, s2 in itertools.combinations(base_selectors, 2) if s1.attribute_name != s2.attribute_name]
 
     if len(combo_2d) <= compute_budget:
         search_vectors += combo_2d
         combo_3d = [
             Conjunction((s1, s2, s3))
             for s1, s2, s3 in itertools.combinations(base_selectors, 3)
-            if len({s1.attribute_name, s2.attribute_name, s3.attribute_name})
-            == 3
+            if len({s1.attribute_name, s2.attribute_name, s3.attribute_name}) == 3
         ]
         if len(search_vectors) + len(combo_3d) <= compute_budget:
             search_vectors += combo_3d
@@ -295,7 +284,7 @@ def step3_generate_search_space(profile, top_categories, compute_budget=5000):
 # ==========================================
 # STEP 4: PASS 1 - Robust Screening
 # ==========================================
-def correlation_change(local_ranks, global_corr, allowed):
+def correlation_change(local_ranks: np.ndarray, global_corr: np.ndarray, allowed: Sequence[bool] | np.ndarray) -> float:
     """RMS change of the rank correlation over the pairs of the ``allowed`` metrics: the Frobenius norm of the
     correlation difference over sqrt(m(m - 1)), m the allowed metrics, so the score is the per-pair change in
     [0, 2] whatever the number of metrics. A correlation undefined inside the subgroup counts as no change; a
@@ -309,19 +298,22 @@ def correlation_change(local_ranks, global_corr, allowed):
     return float(np.linalg.norm(delta) / np.sqrt(m * (m - 1)))
 
 
-def cached_covers(selector, data, masks):
+def cached_covers(selector: EqualitySelector | Conjunction, data: pd.DataFrame, masks: dict[tuple[str, Any], np.ndarray]) -> np.ndarray:
     """A conjunction's rows, each (attribute, value) mask computed once per pass and kept in ``masks``: a selector
     converts the whole column to NumPy on every call, the pass's main cost on a large table."""
-    out = None
+    out: Any = None
     for sel in selector.selectors:
         key = (sel.attribute_name, sel.attribute_value)
         if key not in masks:
             masks[key] = sel.covers(data)
         out = masks[key] if out is None else out & masks[key]
-    return out
+    rows: np.ndarray = out
+    return rows
 
 
-def step4_evaluate_micro_slices(profile, search_vectors, forbidden=None):
+def step4_evaluate_micro_slices(
+    profile: dict[str, Any], search_vectors: list[Conjunction], forbidden: Mapping[str, Iterable[str]] | None = None
+) -> pd.DataFrame:
     """``forbidden``: dimension -> metrics a subgroup on that dimension must not score (a neighbourhood condition
     restating the counter it was computed from); excluded here, before the rank, so the validation budget is
     spent on shifts that are allowed to exist."""
@@ -340,7 +332,7 @@ def step4_evaluate_micro_slices(profile, search_vectors, forbidden=None):
 
     min_sg_size = max(len(numerics) * 5, int(total_rows * 0.005))
     insights = []
-    masks = {}
+    masks: dict[tuple[str, Any], np.ndarray] = {}
 
     for selector in search_vectors:
         cover_mask = cached_covers(selector, data, masks)
@@ -363,26 +355,18 @@ def step4_evaluate_micro_slices(profile, search_vectors, forbidden=None):
             locations[measured_means] = np.nanmean(rows[:, measured_means], axis=0)
         for num_col, s_median in zip(numerics, locations):
             if not np.isnan(s_median) and num_col not in own:
-                shift_profile[num_col] = robust_z_score(
-                    s_median, global_medians[num_col], global_mads[num_col]
-                )
+                shift_profile[num_col] = robust_z_score(s_median, global_medians[num_col], global_mads[num_col])
 
-        top_k_shifts = sorted(
-            shift_profile.items(), key=lambda x: x[1], reverse=True
-        )[:3]
+        top_k_shifts = sorted(shift_profile.items(), key=lambda x: x[1], reverse=True)[:3]
         sd_aggregate_score = sum(shift for _, shift in top_k_shifts)
 
         min_rows_for_emm = len(numerics) * 3
         if sg_size < min_rows_for_emm or len(numerics) < 2:
             emm_reliability = 0.0
         else:
-            emm_reliability = np.sqrt(
-                max(0, sg_size - min_sg_size) / (total_rows - min_sg_size)
-            )
+            emm_reliability = np.sqrt(max(0, sg_size - min_sg_size) / (total_rows - min_sg_size))
         emm_stabilized_score = (
-            emm_reliability * correlation_change(ranks[row_indices], global_corr, [c not in own for c in numerics])
-            if emm_reliability
-            else 0.0
+            emm_reliability * correlation_change(ranks[row_indices], global_corr, [c not in own for c in numerics]) if emm_reliability else 0.0
         )
 
         insights.append(
@@ -408,7 +392,7 @@ def step4_evaluate_micro_slices(profile, search_vectors, forbidden=None):
 BOOTSTRAP_RESAMPLES = 20
 
 
-def _skew_p_value(local_counts, global_counts):
+def _skew_p_value(local_counts: pd.Series, global_counts: pd.Series) -> float:
     """Chi-square test of independence between subgroup membership and a category
     (subgroup vs. rest of the data); 1.0 when the table is degenerate."""
     from scipy.stats import chi2_contingency
@@ -422,18 +406,26 @@ def _skew_p_value(local_counts, global_counts):
 
 
 def step4b_deep_validation(
-    data, top_candidates, numerics, categoricals, global_medians, global_mads, blocks, means=frozenset()
-):
+    data: pd.DataFrame,
+    top_candidates: pd.DataFrame,
+    numerics: list[str],
+    categoricals: list[str],
+    global_medians: Mapping[str, float],
+    global_mads: Mapping[str, float],
+    blocks: np.ndarray,
+    means: frozenset[str] = frozenset(),
+) -> pd.DataFrame:
     """``blocks``: one block id per row of ``data``, the bootstrap's resampling unit — each row its own block for a
     plain table (the same draws as a row resample), the cell's parent cell for spatial data, so neighbouring cells
     stay together as the rows of an independent sample would. ``top_candidates["restated"]``: per subgroup, the
     metrics its conditions are computed from — never reported as a hidden shift. ``means``: the metrics read by their
     mean, not their median (local repair, as in step4)."""
-    location = lambda num, values: (np.mean if num in means else np.median)(values)  # noqa: E731
+
+    def location(num: str, values: pd.Series) -> Any:
+        return (np.mean if num in means else np.median)(values)
+
     validated_insights = []
-    global_cat_dists = {
-        cat: data[cat].value_counts(normalize=True) for cat in categoricals
-    }
+    global_cat_dists = {cat: data[cat].value_counts(normalize=True) for cat in categoricals}
     global_cat_counts = {cat: data[cat].value_counts() for cat in categoricals}
     # Bonferroni over the categorical columns screened per subgroup
     skew_alpha = 0.01 / max(len(categoricals), 1)
@@ -446,15 +438,13 @@ def step4b_deep_validation(
         groups = list(pd.Series(np.arange(len(sg_data))).groupby(blocks[row["row_indices"]]).indices.values())
         for _ in range(BOOTSTRAP_RESAMPLES):
             sample = sg_shifts.iloc[np.concatenate([groups[k] for k in np.random.randint(0, len(groups), len(groups))])]
-            b_score = 0
+            b_score: Any = 0  # a float sum, or None once a draw has no value
             for num_col, _ in row["top_shifts"]:
                 values = sample[num_col].dropna()
                 if values.empty:  # a draw of blocks without a value of this metric scores nothing
                     b_score = None
                     break
-                b_score += robust_z_score(
-                    location(num_col, values), global_medians[num_col], global_mads[num_col]
-                )
+                b_score += robust_z_score(location(num_col, values), global_medians[num_col], global_mads[num_col])
             if b_score is not None:
                 bootstrap_scores.append(b_score)
 
@@ -463,9 +453,7 @@ def step4b_deep_validation(
             if bootstrap_scores
             else 0.9  # no draw with values: as unstable as the cap allows
         )
-        final_sd_score = row["sd_aggregate_score"] * (
-            1 - min(stability_penalty, 0.9)
-        )
+        final_sd_score = row["sd_aggregate_score"] * (1 - min(stability_penalty, 0.9))
 
         drivers = []
 
@@ -474,29 +462,20 @@ def step4b_deep_validation(
                 continue
 
             local_dist = sg_data[cat].value_counts(normalize=True)
-            aligned_local, aligned_global = local_dist.align(
-                global_cat_dists[cat], fill_value=0
-            )
+            aligned_local, aligned_global = local_dist.align(global_cat_dists[cat], fill_value=0)
             js_div = jensenshannon(aligned_local.values, aligned_global.values)
 
             # JS distance is inflated by sampling noise in small subgroups, so the skew
             # must also be significant (chi-square, Bonferroni over the columns screened)
-            if js_div > 0.15 and _skew_p_value(
-                sg_data[cat].value_counts(), global_cat_counts[cat]
-            ) < skew_alpha:
+            if js_div > 0.15 and _skew_p_value(sg_data[cat].value_counts(), global_cat_counts[cat]) < skew_alpha:
                 top_local_val = (aligned_local - aligned_global).idxmax()
-                drivers.append(
-                    f"[{cat}] heavily skewed to '{top_local_val}' (JS: {
-                        js_div:.2f})"
-                )
+                drivers.append(f"[{cat}] heavily skewed to '{top_local_val}' (JS: {js_div:.2f})")
 
         top_shift_cols = [col for col, _ in row["top_shifts"]]
         for num in numerics:
             if num not in top_shift_cols and num not in row["restated"] and len(values := sg_data[num].dropna()):  # no value, no shift
                 s_med = location(num, values)
-                shift = robust_z_score(
-                    s_med, global_medians[num], global_mads[num]
-                )
+                shift = robust_z_score(s_med, global_medians[num], global_mads[num])
                 if shift > 1.5:
                     sign = "+" if s_med > global_medians[num] else "-"
                     drivers.append(f"[{num}] hidden shift ({sign}{shift:.1f} robust sigma)")
