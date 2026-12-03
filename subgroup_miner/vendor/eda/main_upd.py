@@ -52,8 +52,7 @@ def robust_z_score(local_median: float, global_median: float, global_mad: float,
 
 def volume_preference_score(p: float) -> float:
     """sqrt(p) * (1 - p): favours moderate, actionable groups (peaks at p = 1/3, 0 at p = 0 and 1)."""
-    score: float = np.sqrt(p) * (1 - p)
-    return score
+    return float(np.sqrt(p) * (1 - p))
 
 
 @dataclass(frozen=True)
