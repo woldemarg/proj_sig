@@ -73,7 +73,7 @@ def test_loaded_code_comes_from_the_repository_or_the_environment(hashed_engine)
     loaded = [m.__name__ for m in list(sys.modules.values()) if (file := getattr(m, "__file__", None)) and not _inside(file, allowed)]
     assert loaded == []
     assert not [p for p in sys.path if p and not _inside(p, allowed)]
-    for module in (eda, ontology_engine):  # the vendored engines, not an installed copy
+    for module in (eda, ontology_engine):  # the repository's engines, not an installed copy
         assert module.__file__ is not None and Path(module.__file__).resolve().is_relative_to(ROOT)
 
 

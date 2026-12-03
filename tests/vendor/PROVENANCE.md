@@ -1,4 +1,4 @@
-# Provenance of the vendored test data
+# Provenance of the third-party test data
 
 | File | Original | sha256 | Use |
 |---|---|---|---|

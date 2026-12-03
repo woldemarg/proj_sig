@@ -106,7 +106,7 @@ Edge ids are `<TYPE>:<source>-><target>`. Ids are dataset-scoped, because datase
 
 ## 6.3 The workspace on disk
 
-`WORKSPACE_DIR` (default `workspace/`) holds one knowledge base. `workspace.Workspace` owns the layout — no other module builds a path below the workspace root; the vendored `ChunkJournal` (`insight_graph_service/core/chunk_journal.py`, constructed with `records_name="patterns.jsonl"`) owns the journal files.
+`WORKSPACE_DIR` (default `workspace/`) holds one knowledge base. `workspace.Workspace` owns the layout — no other module builds a path below the workspace root; the `ChunkJournal` (`insight_graph_service/core/chunk_journal.py`, constructed with `records_name="patterns.jsonl"`) owns the journal files.
 
 | Path | Format | Content | Written by |
 |---|---|---|---|

@@ -20,7 +20,7 @@ from .storage import ConceptStore
 def _l2_normalize_rows(matrix: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
-    return matrix / norms
+    return np.asarray(matrix / norms)
 
 
 def _step_scale(damping: np.ndarray | None, concept_idx: int) -> float:

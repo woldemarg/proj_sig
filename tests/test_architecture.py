@@ -98,16 +98,17 @@ def test_the_neo4j_driver_stays_in_the_mirror():
 
 
 LINE_BUDGET = 1_000  # lines per source file: one past it is split by responsibility first (AGENTS.md, docs/12 §12.1)
+THIRD_PARTY = ROOT / "sig_web_console" / "static" / "vendor"  # minified browser libraries (sig_web_console/PROVENANCE.md)
 
 
 def test_no_source_file_outgrows_the_line_budget():
-    """Every Python and JavaScript file of the repository's own code, scripts and tests stays within ``LINE_BUDGET`` lines;
-    vendored copies are upstream's."""
+    """Every Python and JavaScript file of the repository's code, scripts and tests stays within ``LINE_BUDGET`` lines;
+    the third-party browser libraries the console ships (``sig_web_console/static/vendor``) are not ours to split."""
     roots = [ROOT / p for p in (*REPO, "tests", "scripts", "sig_web_console")]
     over = {
         str(path.relative_to(ROOT)): n
         for root in roots
         for path in (*root.rglob("*.py"), *root.rglob("*.js"))
-        if "vendor" not in path.parts and (n := len(path.read_text(encoding="utf-8").splitlines())) > LINE_BUDGET
+        if not path.is_relative_to(THIRD_PARTY) and (n := len(path.read_text(encoding="utf-8").splitlines())) > LINE_BUDGET
     }
     assert over == {}
