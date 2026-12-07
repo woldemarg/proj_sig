@@ -7,6 +7,9 @@ updates:
     schedule: { interval: weekly }
     groups:
       python: { patterns: ["*"] }
+    ignore:  # the caps' reasons sit beside them in pyproject.toml
+      - { dependency-name: pytest, versions: [">=9.2"] }
+      - { dependency-name: transformers, versions: [">=5.25"] }
 
   - package-ecosystem: github-actions
     directory: /
