@@ -2,7 +2,7 @@
 # SIG LLM model broker: one OpenAI-compatible endpoint in front of the configured upstream model (docs/12_architecture.md §12.4).
 # Build context: the repository root (compose.yaml). Settings: GEMMA_* (compose reads them from .env).
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 FROM python:3.15.2-slim AS deps
 COPY --from=uv /uv /bin/uv

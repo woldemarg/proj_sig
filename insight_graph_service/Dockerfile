@@ -4,7 +4,7 @@
 # image sig/insight-graph:gpu); Qwen3 embeds on the GPU when the container has one, else on the CPU. Build context: the
 # repository root. Target `test` adds the whole test suite (scripts/compose_check.py).
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 # The exact versions of uv.lock into /venv; uv stays in this stage. The cache mount keeps the downloaded wheels
 # (≈ 2.4 GB for cu132) between builds, outside the image.

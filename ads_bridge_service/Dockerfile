@@ -2,7 +2,7 @@
 # The ADS bridge (docs/12_architecture.md): a drawn zone's question handed to ADS with the zone's insights.
 # Build context: the repository root. It carries only itself.
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 FROM python:3.15.2-slim AS deps
 COPY --from=uv /uv /bin/uv
