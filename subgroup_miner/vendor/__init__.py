@@ -1,1 +1,1 @@
-"""Vendored discovery engine (PROVENANCE.md)."""
+"""The discovery engine, derived from the eda project (PROVENANCE.md)."""

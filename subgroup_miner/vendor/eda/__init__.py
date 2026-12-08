@@ -1,1 +1,1 @@
-"""Automatic EDA engine (vendored ``main_upd.py``; see ../PROVENANCE.md)."""
+"""Automatic EDA engine (``main_upd.py``, derived from the eda project; its history is ../PROVENANCE.md)."""

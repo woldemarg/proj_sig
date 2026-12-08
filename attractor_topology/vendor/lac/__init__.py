@@ -1,1 +1,1 @@
-"""Latent Semantic Attractor Graph engine (vendored lac modules; see ../PROVENANCE.md)."""
+"""Latent Semantic Attractor Graph engine (derived from lac v2; its history is ../PROVENANCE.md)."""

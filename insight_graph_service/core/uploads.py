@@ -27,6 +27,8 @@ from subgroup_miner.ingestion import (
     IngestionError,
     check_counts,
     parse_baseline,
+    parse_bins,
+    parse_columns,
     parse_indicators,
     parse_ring,
     parse_tz,
@@ -35,34 +37,46 @@ from subgroup_miner.ingestion import (
     read_file,
     read_rows,
     read_times,
+    resolve_grid,
 )
 from subgroup_miner.spatial import SpatialError, locate_points, parse_geo_levels
+from subgroup_miner.temporal import check_time, resolve_time_column
 
 EMPTY_LEVEL = frozenset({"invalid_schema", "no_numeric_targets", "no_candidates", "no_viable_insights"})  # a level with nothing to mine
 GLOSSARY_VALUE_MAX = 120  # characters of one declared glossary value
 METADATA_DOC_MAX_BYTES = 64 * 1024  # a metadata document as uploaded
+METADATA_DESCRIPTION_MAX = 1_200  # characters of a document's description, clipped where it enters: both chats read it so
 SOURCE_MAX_CHARS = 120  # characters of a declared source
 # context files of one upload, one forced band each (docs/02_discovery.md §2.9): a third multiplies the Bonferroni family,
 # fills the validation budget with context cohorts and, on a wide table, empties the 3-conjunctions (spec §14.6)
 MAX_CONTEXT_LAYERS = 2
-# a layer link coarser than this H3 level is warned of, and the console offers none: a zone this wide already holds
-# different places (concept §9); preliminary, the spike #281 may move it
-LINK_MIN_LEVEL = 8
 TRUST_FIELDS = ("source", "reliability", "indicators", "user_glossary", "metadata_doc")  # what a cross-type run keeps of its target
 _FIELD = re.compile(r"([A-Za-z][\w ()/.-]{0,40}):\s*(.*)$")  # "Key: value" (a key of at most 41 characters)
 
 
 def parse_metadata_doc(text: str) -> dict[str, Any]:
     """A metadata document (docs/02_discovery.md §2.1) -> ``{"dataset": {field: value}, "columns": {column: {field: value}}}``.
-    The lines before ``Columns:`` describe the dataset as ``Key: value`` lines; after it come blocks, one per column: its
-    name on an unindented line, its ``Key: value`` fields indented. A field sits at the indentation of its block's (or the
-    header's) first field; any other line, a deeper one or one without a key, continues the previous value. A key is its
-    label in snake case (``Title (uk)`` -> ``title_uk``); unknown keys are kept, a block without fields is just its name.
-    A BOM and CRLF are read; ``ValueError`` without ``Columns:`` or a column."""
-    lines = text.removeprefix(chr(0xFEFF)).splitlines()
+    Structured when a ``Columns:`` block gives a column a field of its own (``_doc_blocks``); any other text — no
+    ``Columns:`` line, or one followed by bare names only — is free text, the dataset's description, whole. A description
+    is clipped at ``METADATA_DESCRIPTION_MAX`` characters here, where it enters: every reader takes it as stored."""
+    lines = text.removeprefix(chr(0xFEFF)).splitlines()  # CRLF, a lone CR and Unicode line separators alike
+    dataset, columns = _doc_blocks(lines)
+    if not any(columns.values()):
+        dataset, columns = {"description": "\n".join(lines).strip()}, {}
+    if len(about := dataset.get("description", "")) > METADATA_DESCRIPTION_MAX:
+        dataset["description"] = about[: METADATA_DESCRIPTION_MAX - 1] + "…"
+    return {"dataset": dataset, "columns": columns}
+
+
+def _doc_blocks(lines: list[str]) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """A structured document's (dataset fields, column blocks); none without a ``Columns:`` line. The lines before it
+    describe the dataset as ``Key: value`` lines; after it come blocks, one per column: its name on an unindented line,
+    its ``Key: value`` fields indented. A field sits at the indentation of its block's (or the header's) first field; any
+    other line, a deeper one or one without a key, continues the previous value. A key is its label in snake case
+    (``Title (uk)`` -> ``title_uk``); unknown keys are kept, a block without fields is just its name. CRLF is read."""
     marker = next((i for i, ln in enumerate(lines) if ln.strip().lower() == "columns:"), None)
     if marker is None:
-        raise ValueError("no 'Columns:' line")
+        return {}, {}
     dataset: dict[str, str] = {}
     columns: dict[str, dict[str, str]] = {}
     fields: dict[str, str] | None = dataset
@@ -79,9 +93,7 @@ def parse_metadata_doc(text: str) -> dict[str, Any]:
             fields[key] = m[2].strip()
         elif fields is not None and key:
             fields[key] = f"{fields[key]} {line.strip()}".strip()
-    if not columns:
-        raise ValueError("no column after 'Columns:'")
-    return {"dataset": {k: v for k, v in dataset.items() if v}, "columns": {c: {k: v for k, v in f.items() if v} for c, f in columns.items()}}
+    return {k: v for k, v in dataset.items() if v}, {c: {k: v for k, v in f.items() if v} for c, f in columns.items()}
 
 
 def resolve_dataset_metadata(source: str | None, reliability: str | None, indicators: str | None = None) -> dict[str, Any]:
@@ -152,16 +164,23 @@ def apply_declared(record: dict[str, Any], changes: dict[str, Any], glossary: st
     return warnings
 
 
-def upload_doc(batches: Sequence[dict[str, Any]], upload_id: str) -> dict[str, Any] | None:
+def upload_doc(batches: Sequence[dict[str, Any]], upload_id: str, supersedes: str | None = None) -> dict[str, Any] | None:
     """The metadata document of an upload's READY readings (one PATCH writes them all), their columns together, for a
-    reading that comes later; None without one."""
-    docs = [b["metadata_doc"] for b in batches if b.get("upload_id") == upload_id and b.get("status") == "READY" and b.get("metadata_doc")]
-    return {"dataset": docs[0]["dataset"], "columns": {c: f for d in docs for c, f in d["columns"].items()}} if docs else None
+    reading that comes later; with none of its own, that of the upload ``supersedes`` names (an upload id or a dataset of
+    it): a new version keeps its document. None without one."""
+    replaced = next(
+        (b["upload_id"] for b in batches if supersedes and b.get("upload_id") and supersedes in (b["upload_id"], b.get("dataset_id"))), None
+    )
+    for wanted in filter(None, (upload_id, replaced)):
+        docs = [b["metadata_doc"] for b in batches if b.get("upload_id") == wanted and b.get("status") == "READY" and b.get("metadata_doc")]
+        if docs:
+            return {"dataset": docs[0]["dataset"], "columns": {c: f for d in docs for c, f in d["columns"].items()}}
+    return None
 
 
 def from_upload(record: dict[str, Any], batches: Sequence[dict[str, Any]]) -> bool:
     """Whether the record's metadata document is its upload's own (``upload_doc``): taken by a reading the upload gains."""
-    return bool(record.get("metadata_doc")) and record["metadata_doc"] == upload_doc(batches, record.get("upload_id") or "")
+    return bool(record.get("metadata_doc")) and record["metadata_doc"] == upload_doc(batches, record.get("upload_id") or "", record.get("supersedes"))
 
 
 def fit_declared(declared: dict[str, Any], columns: Collection[str], strict: bool = False, frame: Any = None) -> tuple[dict[str, Any], list[str]]:
@@ -366,7 +385,7 @@ def reading(record: dict[str, Any]) -> dict[str, Any]:
         "grid": record.get("grid"),
         "tz": record.get("tz"),
         "context": context_files(record),
-        "context_ring": record.get("context_ring", 1),
+        "context_ring": record.get("context_ring"),  # a record with a layer carries it; none: parse_ring's default
         "where": record.get("where"),
         "count_values": [f"{c['column']}={c['value']}" for c in record.get("count_values", []) if c["status"] == "ok"],  # a geo level's
         "baseline": record.get("baseline"),
@@ -419,6 +438,41 @@ def resolution(record: dict[str, Any]) -> int | None:
     return int(res) if res.isdigit() else None
 
 
+def resolve_time(
+    rows: Any,
+    time: str,
+    grid: str,
+    tz: str | None,
+    settings: Settings,
+    *,
+    locator: str | None = None,
+    table: bool = False,
+    categories: str | None = None,
+    bins: str | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """An upload's time column (docs/02_discovery.md §2.10) -> (the column, ``time=auto``'s selection). A named column
+    must carry a series of ``grid`` over the file's ``rows`` (``temporal.check_time``), else ``invalid_options``;
+    ``auto`` picks one (``temporal.resolve_time_column``) whose series every level carries — over a geo level's located
+    points (``locator``) and over every row for a table level (``table``, or no ``locator``), as VALIDATING checks them —
+    and that ``categories`` and ``bins`` do not name; the column None when none fits, the selection saying why. A
+    ``locator`` that finds no point leaves its levels to refuse the upload."""
+    bounds = settings.temporal_min_bins, settings.temporal_max_bins
+    if time != "auto":
+        times = read_times(rows, time, tz)
+        check_time(times, time, resolve_grid(times, grid), *bounds, tz=tz)
+        return time, None
+    series: list[Any] = [None] if table or not locator else []
+    if locator:
+        try:
+            lat, lon, _ = locate_points(rows, locator)
+            series.append(np.isfinite(lat) & np.isfinite(lon))
+        except SpatialError:
+            pass  # no point found: the geo levels refuse the upload at VALIDATING, where the reason is said
+    taken = {*(parse_columns(categories) if categories else []), *parse_bins(bins)}
+    selection = resolve_time_column(rows, tz, series, grid, bounds, taken)
+    return selection["chosen"], selection
+
+
 def store_layer(
     ws: Workspace,
     name: str,
@@ -432,8 +486,9 @@ def store_layer(
     """A file kept as another type's points only (the upload's ``layer`` flag): stored, its points located once, one
     ``LAYER`` record of its own upload — never mined, never in the graph; a cross-type run reads it as a context layer
     (``cross_runs``). ``others``: the mining options sent with it, refused. ``time`` (and ``tz``) name its time column
-    and zone: the column is read once for the record's ``span``, what a run's time rule compares (``layer_time``). A file
-    without a point is not kept."""
+    and zone: the column is read once for the record's ``span``, what a run's time rule compares (``layer_time``);
+    ``auto`` picks it by its values (``temporal.resolve_time_column``: no series is checked, a layer has none) and
+    keeps the selection as ``time_selection``. A file without a point is not kept."""
     locator = (geo or "").partition("@")[0].strip()
     if not locator:
         raise PipelineError("invalid_options", "a layer needs the geo option: the columns of its points")
@@ -445,7 +500,10 @@ def store_layer(
     try:
         points = read_context(layer_name(name, ()), path, locator)[0]
         tz = parse_tz(tz)
-        times = read_times(read_file(path)[0], time, tz) if time else None
+        frame = read_file(path)[0] if time else None
+        picked = resolve_time_column(frame, tz) if time == "auto" else None
+        time = picked["chosen"] if picked else time
+        times = read_times(frame, time, tz) if time else None
     except IngestionError as exc:
         path.unlink(missing_ok=True)
         raise PipelineError(exc.code, str(exc)) from exc
@@ -462,6 +520,7 @@ def store_layer(
         **(
             {"time": time, "tz": tz, "span": [t.tz_convert(tz or "UTC").isoformat() for t in (times.min(), times.max())]} if times is not None else {}
         ),
+        **({"time_selection": picked} if picked else {}),
         "status": "LAYER",
         "stage_times": {"LAYER": created},
         "created_at": created,
@@ -520,7 +579,6 @@ def cross_runs(
     layer_where: dict[str, str] | None = None,
     count_values: str | None = None,
     baseline: str | None = None,
-    allow_coarse: bool = False,
 ) -> list[dict[str, Any]]:
     """A cross-type run of two stored uploads (docs/02_discovery.md §2.9): ``target``'s levels read again from its stored
     file with one layer (another upload, mined or ``LAYER``) as its context — a copy of its stored file, so deleting
@@ -528,9 +586,8 @@ def cross_runs(
     the dataset id of the reading the run is asked from (the card's): that record's options and trust, not the
     level's latest. The levels: ``levels`` when given (each one of the target's), otherwise the target's finest — a
     layer is counted from its points on the target's grid, so the levels a mined layer was read at say nothing about
-    the run —, each read from its latest processed record, never a repeat's (``SKIPPED``). A level coarser
-    than ``LINK_MIN_LEVEL`` is refused unless ``allow_coarse`` (scripts and eval; the console never sets it), then named
-    in the run's warnings. One ``Engine.submit`` keyword set per level, finest first: the level's own record's options
+    the run —, each read from its latest processed record, never a repeat's (``SKIPPED``). One ``Engine.submit``
+    keyword set per level, finest first: the level's own record's options
     and trust, ``cross`` naming the layer's upload, the context entry's time rule (``layer_time``) and, for a target
     with a time column, a warning for an event layer (``time_warning``): read as static over its whole span. ``align``
     ``span`` counts an event layer's events within the target's span only (its own reading's time record) — the
@@ -577,11 +634,6 @@ def cross_runs(
     if missing := sorted(chosen - set(own)):
         raise PipelineError("invalid_options", f"levels {missing} are not levels of {target} ({sorted(own, reverse=True)})")
     chosen = chosen or {max(own)}  # the target's finest
-    if (coarse := sorted(r for r in chosen if r < LINK_MIN_LEVEL)) and not allow_coarse:
-        raise PipelineError(
-            "invalid_options",
-            f"levels {coarse} are coarser than r{LINK_MIN_LEVEL}: a zone this wide already holds different places (allow_coarse runs them)",
-        )
     picked = [own[r] for r in sorted(chosen, reverse=True)]  # the records the runs read, finest first
     try:  # asked for the run, checked as an upload checks them: the target's rows, its reading's filter
         rows = read_rows(Path(picked[0]["source_path"]), picked[0].get("where")) if (count_values or "").strip() else None
@@ -626,9 +678,7 @@ def cross_runs(
                 "context": context,
                 "context_ring": ring,
                 "inherited": inherited,
-                "warnings": warnings
-                + [f"r{r}: a layer link coarser than r{LINK_MIN_LEVEL}; a zone this wide already holds different places, a link on it is preliminary"]
-                * (r < LINK_MIN_LEVEL),
+                "warnings": warnings,
             }
         )
     return runs
@@ -647,7 +697,7 @@ def cross_state(batches: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """What the registry says of cross-type runs and their layers, by batch id: a run naming an upload no record holds is
     ``stale`` — ``{layers, reason}``, ``superseded`` when a stored version names that upload, else ``deleted`` —, and
     every record of an upload a run reads as a layer counts those runs (``layer_of``); an upload's finest geo level, mined
-    — READY, or none of its findings admitted alone — and not coarser than ``LINK_MIN_LEVEL``, can take a layer (``linkable``: the console's *+ Додати шар*, a run of
+    — READY, or none of its findings admitted alone —, can take a layer (``linkable``: the console's *+ Додати шар*, a run of
     that level, ``cross_runs``'s default); a run reading a hidden layer names it (``hidden_by``). Read off the registry, never
     stored: a deletion rolled back leaves no mark, and the run, which holds copies of its layers, stays whole and
     reproducible (docs/06_graph_and_storage.md §6.8)."""
@@ -670,7 +720,7 @@ def cross_state(batches: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if n := runs.get(b.get("upload_id")):
             out.setdefault(b["batch_id"], {})["layer_of"] = n
         mined = b.get("status") == "READY" or (b.get("error") or {}).get("code") == "no_viable_insights"  # read, mined: a layer may add
-        if mined and "upload_id" in b and "cross" not in b and LINK_MIN_LEVEL <= (resolution(b) or -1) == finest.get(b["upload_id"]):
+        if mined and "upload_id" in b and "cross" not in b and finest.get(b["upload_id"], -1) == resolution(b):
             out.setdefault(b["batch_id"], {})["linkable"] = True
     return out
 

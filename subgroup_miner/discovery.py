@@ -1,4 +1,4 @@
-"""Statistical discovery adapter over the vendored EDA engine ``subgroup_miner/vendor/eda/main_upd.py`` (docs/02_discovery.md).
+"""Statistical discovery adapter over the EDA engine ``subgroup_miner/vendor/eda/main_upd.py`` (docs/02_discovery.md).
 
 Calls the EDA steps unchanged, in the order of the EDA workflow:
 
@@ -7,8 +7,8 @@ Calls the EDA steps unchanged, in the order of the EDA workflow:
 
 and converts the resulting DataFrames into typed ``Insight`` objects. The adapter
 adds only what the EDA does not produce: shift *direction*, a significance
-estimate, the EDA workflow's ``temp_index`` ranking into validation (the upstream
-standalone runner and its print-only step 5 are not vendored), and provenance.
+estimate, the EDA workflow's ``temp_index`` ranking into validation (the engine has no
+standalone runner and no print-only step 5), and provenance.
 """
 
 from __future__ import annotations

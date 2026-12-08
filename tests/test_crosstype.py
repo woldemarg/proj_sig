@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +12,7 @@ import h3
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import evidence_item, toy_insight, wait_batch
+from conftest import evidence_item, settled, toy_insight, wait_batch
 from fastapi.testclient import TestClient
 
 from graph_query_engine.evidence import Evidence, _datasets
@@ -25,6 +24,7 @@ from insight_contracts.wording import column_words, condition_words, disk_words,
 from insight_graph_service.core import uploads
 from insight_graph_service.core.workspace import TERMINAL
 from insight_graph_service.server.app import create_app
+from subgroup_miner import ingestion
 from subgroup_miner.config import MinerConfig
 from subgroup_miner.context import NONE_NEARBY, ContextSource, deal, disk_sums
 from subgroup_miner.discovery import build_insights, recompute_statistics, run_discovery
@@ -146,15 +146,20 @@ def test_load_dataset_reads_a_context_file_and_refuses_one_without_points(tmp_pa
         load_dataset(target, MinerConfig(), context=[("schools", context, "auto")])
 
 
-def test_the_disk_radius_is_the_uploads_own_and_names_the_dataset(tmp_path):
-    """The cell alone by default (``DEFAULT_RING``), the cell and its six neighbours when asked: two readings of the same
-    files, two datasets."""
+def test_the_disk_radius_is_the_uploads_own_and_names_the_dataset(tmp_path, monkeypatch):
+    """The cell and its six neighbours by default (``DEFAULT_RING``), the cell alone when asked: two readings of the same
+    files, two datasets. A reading's id names its disk, never the default: when the default moves, a stored reading
+    keeps its id."""
     target, context = planted(tmp_path)
     layer = [("schools", context, "auto")]
-    cell = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer)
-    disk = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=1)
-    assert cell.dataset_id == load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=0).dataset_id
+    disk = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer)
+    cell = load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=0)
+    assert disk.dataset_id == load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=1).dataset_id
     assert cell.dataset_id != disk.dataset_id  # another reading of the same files: another dataset
+    monkeypatch.setattr(ingestion, "DEFAULT_RING", 0)  # the default moves: no stored reading's id moves with it
+    monkeypatch.setattr("subgroup_miner.context.DEFAULT_RING", 0)  # read either way
+    for ring, kept in ((1, disk), (0, cell)):
+        assert load_dataset(target, MinerConfig(), geo=f"lat,lon@{RES}", context=layer, context_ring=ring).dataset_id == kept.dataset_id
     schools = {h3.latlng_to_cell(lat, lon, RES) for lat, lon in pd.read_csv(context)[["lat", "lon"]].itertuples(index=False)}
     near = {n for s in schools for n in h3.grid_disk(s, 1)}
     for loaded, counted in ((cell, schools), (disk, near)):  # the cell alone, or the cell and its six neighbours
@@ -389,11 +394,11 @@ def test_context_files_are_refused_before_any_batch_and_leave_with_their_upload(
 def test_an_upload_reads_its_layers_on_its_own_disk(engine, tmp_path):
     target, context = planted(tmp_path)
     with TestClient(create_app(engine)) as client:
-        sent = [post_upload(client, target, ("schools.csv", context), **ring) for ring in ({"context_ring": "1"}, {})]
+        sent = [post_upload(client, target, ("schools.csv", context), **ring) for ring in ({}, {"context_ring": "0"})]
         records = [wait_batch(client, r.json()["batch_id"], timeout=300) for r in sent]
     layer = [("schools", Path(records[1]["context"][0]["path"]), "auto")]
     expected = [load_dataset(target, engine.settings.miner, geo=f"lat,lon@{RES}", context=layer, context_ring=r).dataset_id for r in (1, 0)]
-    assert [r.get("context_ring") for r in records] == [1, 0]  # the second asked for none: the cell alone, the default
+    assert [r.get("context_ring") for r in records] == [1, 0]  # the first asked for none: the cell and its six neighbours, the default
     # each read on its own disk, as a re-check reads it (the cell alone keeps no insight of this disk-wide plant)
     assert [r["dataset_id"] for r in records] == expected and [r["status"] for r in records] == ["READY", "FAILED"]
 
@@ -411,11 +416,9 @@ def upload_file(client, name: str, path: Path, geo: str, **data) -> dict[str, An
 
 
 def cross_run(client, target: str, *layers: str, **options):
-    """``POST /api/crosstype`` of ``target`` with ``layers``; the response, its batches finished when accepted. The planted
-    target is read at r7, coarser than the product's gate, so the runs say ``allow_coarse`` as the scripts do, and its
-    dependence fills a school's disk, so they count the layer over the cell and its six neighbours (``ring`` 1) unless
-    the call names a disk."""
-    response = client.post("/api/crosstype", json={"target": target, "layers": list(layers), "allow_coarse": True, "ring": 1, **options})
+    """``POST /api/crosstype`` of ``target`` with ``layers``; the response, its batches finished when accepted. No disk
+    unless the call names one: the default, the cell and its six neighbours, which the planted dependence fills."""
+    response = client.post("/api/crosstype", json={"target": target, "layers": list(layers), **options})
     if response.status_code == 202:
         for batch in response.json()["levels"].values():
             wait_batch(client, batch, timeout=300)
@@ -516,10 +519,11 @@ def test_two_stored_uploads_cross_at_the_targets_levels_only(engine, tmp_path):
 
 
 def test_a_layer_upload_may_declare_its_time_and_a_run_records_each_layers_rule(engine, tmp_path):
-    """A layer-only upload with a time column keeps its span; a cross-type run writes each layer's time rule on its
-    context entry — ``events`` for a layer with a time column, ``static`` without — and warns once per event layer that
-    it is read as static over its whole span, naming both spans and the share of the target's span it covers; a target
-    without a time column is crossed in space only, without one."""
+    """A layer-only upload with a time column keeps its span, ``time=auto`` picking it by its values (a layer without a
+    date column has none, the selection saying so); a cross-type run writes each layer's time rule on its context entry —
+    ``events`` for a layer with a time column, ``static`` without — and warns once per event layer that it is read as
+    static over its whole span, naming both spans and the share of the target's span it covers; a target without a time
+    column is crossed in space only, without one."""
     target, context = planted(tmp_path)
     frame, untimed = pd.read_csv(target), tmp_path / "untimed.csv"
     frame.to_csv(untimed, index=False)
@@ -530,14 +534,16 @@ def test_a_layer_upload_may_declare_its_time_and_a_run_records_each_layers_rule(
     schools.to_csv(timed, index=False)
     with TestClient(create_app(engine)) as client:
         a = upload_file(client, "target.csv", target, f"lat,lon@{RES}", time="when")["upload_id"]
-        b = upload_file(client, "patrols.csv", timed, "lat,lon", layer="true", time="when")["upload_id"]
-        c = upload_file(client, "schools.csv", context, "lat,lon", layer="true")["upload_id"]
+        b = upload_file(client, "patrols.csv", timed, "lat,lon", layer="true", time="auto")["upload_id"]
+        c = upload_file(client, "schools.csv", context, "lat,lon", layer="true", time="auto")["upload_id"]
         crossed, static = cross_run(client, a, b), cross_run(client, a, c)
         assert crossed.status_code == static.status_code == 202, crossed.text + static.text
         spatial = cross_run(client, upload_file(client, "untimed.csv", untimed, f"lat,lon@{RES}")["upload_id"], b)
     layer = next(r for r in engine.ws.list_batches() if r["upload_id"] == b)
     assert layer["status"] == "LAYER" and layer["time"] == "when" and [s[:10] for s in layer["span"]] == ["2025-07-01", "2026-06-30"]
-    assert "span" not in next(r for r in engine.ws.list_batches() if r["upload_id"] == c)
+    assert layer["time_selection"]["chosen"] == "when"
+    untimed_layer = next(r for r in engine.ws.list_batches() if r["upload_id"] == c)
+    assert not {"span", "time"} & set(untimed_layer) and untimed_layer["time_selection"]["chosen"] is None
     record, plain = (engine.ws.load_batch(r.json()["batch_id"]) for r in (crossed, static))
     assert [(e["name"], e["time_rule"]) for e in record["context"] + plain["context"]] == [("patrols", "events"), ("schools", "static")]
     assert record["context"][0]["span"] == layer["span"] and "span" not in plain["context"][0]
@@ -613,13 +619,11 @@ def test_cross_state_marks_a_run_whose_layer_is_gone_and_counts_a_layers_runs():
     assert uploads.cross_state(batches) == state and "stale" not in batches[3]  # a function of the registry: nothing written
 
 
-def test_cross_runs_inherits_only_the_keys_the_target_has_and_warns_on_a_coarse_level(engine, tmp_path):
+def test_cross_runs_inherits_only_the_keys_the_target_has_on_the_targets_finest_level(engine, tmp_path):
     """A run of one layer reads the target's finest level on one disk and keeps the target's per-type counters and
-    baseline only where its record holds them; an empty ``count_values`` asks for none. A level coarser than
-    ``LINK_MIN_LEVEL`` is refused — the console's gate is the API's — unless ``allow_coarse`` (scripts and eval), then
-    named in the run's warnings; the registry offers a link only on an upload's finest mined level not coarser than it
-    (``linkable``: the console's *+ Додати шар*) — READY, or none of its findings admitted alone —, never on a
-    run."""
+    baseline only where its record holds them; an empty ``count_values`` asks for none. Any level is linked, r7 as r8,
+    with no word about its level; the registry offers a link on an upload's finest mined level, whatever it is
+    (``linkable``: the console's *+ Додати шар*) — READY, or none of its findings admitted alone —, never on a run."""
     target, context = planted(tmp_path)
     plain = tmp_path / "plain.csv"
     pd.read_csv(target).iloc[:-1].to_csv(plain, index=False)  # other bytes: another upload
@@ -629,8 +633,6 @@ def test_cross_runs_inherits_only_the_keys_the_target_has_and_warns_on_a_coarse_
         b = upload_file(client, "schools.csv", context, "lat,lon", layer="true")["upload_id"]
         asked: list[tuple[tuple[str, str], dict[str, Any]]] = [((a, b), {}), ((a, b), {"levels": [RES], "count_values": ""}), ((p, b), {})]
         kept, coarse, bare = (engine.ws.load_batch(cross_run(client, *pair, **options).json()["batch_id"]) for pair, options in asked)
-        refused = cross_run(client, p, b, allow_coarse=False)  # the product's gate: r7 is coarser than r8
-        assert refused.status_code == 400 and f"coarser than r{uploads.LINK_MIN_LEVEL}" in refused.json()["detail"], refused.text
     assert ([c["value"] for c in kept["count_values"]], kept["baseline"], kept["level"], kept["context_ring"], kept["cross"]) == (
         ["a"],
         "zone",
@@ -639,14 +641,13 @@ def test_cross_runs_inherits_only_the_keys_the_target_has_and_warns_on_a_coarse_
         [b],
     )
     assert "count_values" not in coarse and coarse["baseline"] == "zone" and "count_values" not in bare and "baseline" not in bare
-    words = f"coarser than r{uploads.LINK_MIN_LEVEL}"
-    assert [any(words in w for w in r.get("warnings", ())) for r in (kept, coarse, bare)] == [False, True, True]
+    assert coarse["level"] == bare["level"] == str(RES)
     level = lambda bid, upload, r, status="READY", **x: {"batch_id": bid, "upload_id": upload, "geo": f"lat,lon@{r}", "status": status, **x}  # noqa: E731
     registry = [
         *(level("a9", "up-a", 9), level("a7", "up-a", 7), level("run", "up-a", 9, cross=["up-l"]), level("k7", "up-k", 7)),
         *(level("q9", "up-q", 9, "FAILED", error={"code": "no_viable_insights"}), level("n9", "up-n", 9, "FAILED", error={"code": "no_candidates"})),
     ]
-    assert sorted(b for b, s in uploads.cross_state(registry).items() if s.get("linkable")) == ["a9", "q9"]
+    assert sorted(b for b, s in uploads.cross_state(registry).items() if s.get("linkable")) == ["a9", "k7", "q9"]  # k7: its finest
 
 
 def test_a_run_asked_from_a_reading_takes_that_record_never_a_repeats_or_the_levels_latest(engine, tmp_path):
@@ -887,8 +888,8 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
     """The M18 acceptance case (docs/extra_funcs/spatial_analytics_multi_type/cross_dataset_analysis_architecture.md §12)
     from an empty workspace, on the shipped tables: the crimes picked in the console and read with their manifest's
     options, the bars and the 'L' stations kept as layers from the same list, each crossed with the crimes from their
-    *+ Додати шар* at its defaults — the crimes' finest level, the cell alone, shares per event. The verdict is
-    the one measured on these defaults (the cross-layer experiments of 2026-11-05): the stations' run admits nothing and its
+    *+ Додати шар* with the cell alone chosen — the crimes' finest level, shares per event. The verdict is
+    the one measured on that disk (the cross-layer experiments of 2026-11-05): the stations' run admits nothing and its
     card counts the cohorts the stations' arrangement reproduces (the fraud share M17–M19 admitted at the old disk was a
     small-cell artefact, gone per event); the bars' admits a finding, whose drawer reads the layer's verdict."""
     sync_api = pytest.importorskip("playwright.sync_api")
@@ -901,14 +902,6 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
         pytest.skip("no local Chromium for Playwright")
     engine = make_engine(cfg)
     port, app = stack(engine)
-
-    def finished(**match) -> dict[str, Any]:
-        deadline = time.time() + 300
-        done: list[dict[str, Any]]
-        while not (done := [b for b in engine.ws.list_batches() if all(b.get(k) == v for k, v in match.items()) and b["status"] in TERMINAL]):
-            assert time.time() < deadline, f"no finished batch with {match}"
-            time.sleep(0.5)
-        return done[-1]
 
     with serve(app, port=port) as url, httpx.Client(base_url=url, timeout=120) as client, sync_api.sync_playwright() as p:
         page = p.chromium.launch(executable_path=exe).new_page(viewport={"width": 1500, "height": 900})
@@ -927,7 +920,7 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
         page.select_option("#sample", "chicago_crimes")
         assert page.is_disabled("#table") and not page.is_checked("#table")
         page.click("#upload-btn")
-        crimes = finished(filename="chicago_crimes.csv")
+        crimes = settled(engine, filename="chicago_crimes.csv")
         assert (crimes["status"], crimes["level"]) == ("READY", "9")
         for key, title in (("chicago_bars", "Бари"), ("chicago_l_stations", "Станції")):  # kept as layers from the shipped list: the role proposed
             page.click("#add-btn")
@@ -937,13 +930,14 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
             page.wait_for_function(f"document.querySelector('#batches .ds-loose')?.textContent.includes('{title}')", timeout=20000)
         layers = {b["filename"]: b["upload_id"] for b in engine.ws.list_batches() if b["status"] == "LAYER"}
         runs = {}
-        for name in ("chicago_bars.csv", "chicago_l_stations.csv"):  # under the crimes: their finest level, the default disk
+        for name in ("chicago_bars.csv", "chicago_l_stations.csv"):  # under the crimes: their finest level, the cell alone
             page.click(".ds-link")
+            page.select_option("#link-ring", "0")  # one choice off the default: the bars' finding lives in the cell itself
             page.click("#link-pick summary")
             page.click(f".link-opt[data-layer='{layers[name]}']")
             page.click("#link-go")
-            runs[name] = finished(cross=[layers[name]])
-            assert (runs[name]["level"], runs[name]["context_ring"]) == ("9", 0)  # the cell alone: the default disk
+            runs[name] = settled(engine, cross=[layers[name]])
+            assert (runs[name]["level"], runs[name]["context_ring"]) == ("9", 0)  # the cell alone, chosen
         page.evaluate("refreshBatches()")
         bars, stations = runs["chicago_bars.csv"], runs["chicago_l_stations.csv"]
         # the stations: nothing admitted, the cohorts their arrangement within parent cells reproduces counted on the card
@@ -966,10 +960,10 @@ def test_the_shipped_demonstration_runs_from_the_console_and_shows_the_nulls_ver
         page.evaluate("document.querySelector('#where').closest('details').open = true")
         page.fill("#where", "crime=robbery")
         page.click("#upload-btn")
-        robbery = finished(filename="chicago_crimes.csv", where="crime=robbery")
+        robbery = settled(engine, filename="chicago_crimes.csv", where="crime=robbery")
         page.wait_for_function("document.getElementById('batches').textContent.includes('· crime=robbery')", timeout=20000)
         cross_run(client, robbery["upload_id"], layers["chicago_bars.csv"], ring=0)
-        frequency = finished(cross=[layers["chicago_bars.csv"]], upload_id=robbery["upload_id"])
+        frequency = settled(engine, cross=[layers["chicago_bars.csv"]], upload_id=robbery["upload_id"])
         page.evaluate("refreshBatches()")
         card = page.wait_for_selector(".ds-group:has-text('crime=robbery') .ds.layer", timeout=20000).inner_text()  # under the robbery reading
         assert frequency["status"] in TERMINAL and "Помилка" not in card and "Спробуйте" not in card

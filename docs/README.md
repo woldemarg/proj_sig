@@ -24,12 +24,12 @@ Specification lives in [`current_docs/`](current_docs/). Everything under [`init
 
 ## Conventions
 
-* **Code references** name a module and a symbol: `discovery.closed_intent` is `subgroup_miner/discovery.py::closed_intent`; vendored modules are named by file (`ontology_engine.extract_attractors` is in `attractor_topology/vendor/lac/ontology_engine.py`).
+* **Code references** name a module and a symbol: `discovery.closed_intent` is `subgroup_miner/discovery.py::closed_intent`; the attractor engine's modules are named by file (`ontology_engine.extract_attractors` is in `attractor_topology/vendor/lac/ontology_engine.py`).
 * **Configuration** names in capitals are fields of a package config (`MinerConfig`, `TopologyConfig`, `QueryConfig`), of `PhenomenonThresholds` or of the graph service's `Settings` (`insight_graph_service/core/settings.py`), set from the environment by their upper-case names ([9.3](current_docs/09_operations.md#93-configuration)); the value in parentheses is the default.
 * **Formulas** are written in plain text blocks, next to the code that computes them; [11.4](current_docs/11_reference.md#114-formula-index) indexes them all.
 * **Running example** blocks show the demo's actual output at that stage.
 * **Section numbers** (`§5.6`) are stable handles: code comments cite chapters as `docs/current_docs/05_latent_anchors.md §5.6`.
-* The docs describe the current state. The `PROVENANCE.md` files record how the vendored code differs from its origins: [the EDA engine](../subgroup_miner/vendor/PROVENANCE.md), [the ontology engine](../attractor_topology/vendor/PROVENANCE.md), [the chunk journal](../insight_graph_service/core/PROVENANCE.md) and [the test data](../tests/vendor/PROVENANCE.md). [`AGENTS.md`](../AGENTS.md) holds the rules for changing code and docs together.
+* The docs describe the current state. The `PROVENANCE.md` files record where the code and assets that came from other projects originate and how they differ from their originals: [the EDA engine](../subgroup_miner/vendor/PROVENANCE.md), [the ontology engine](../attractor_topology/vendor/PROVENANCE.md), [the chunk journal](../insight_graph_service/core/PROVENANCE.md) and [the test data](../tests/vendor/PROVENANCE.md). [`AGENTS.md`](../AGENTS.md) holds the rules for changing code and docs together.
 
 ## Background material
 

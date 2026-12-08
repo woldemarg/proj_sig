@@ -28,4 +28,4 @@ ontology.topology()  # RELATED_TO links between attractors
 
 `encoder.spec` is the embedding contract. Its fingerprint changes whenever stored vectors would stop being comparable.
 
-The lac engine under `vendor/lac/` is a modified copy (`vendor/PROVENANCE.md`). `tests/test_attractor_topology_standalone.py` runs the flow above with a deterministic test embedder; `tests/test_architecture.py` checks that the package imports only the kernel.
+The attractor engine under `vendor/lac/` is the package's own code, derived from lac v2 (`vendor/PROVENANCE.md`). `tests/test_attractor_topology_standalone.py` runs the flow above with a deterministic test embedder; `tests/test_architecture.py` checks that the package imports only the kernel.

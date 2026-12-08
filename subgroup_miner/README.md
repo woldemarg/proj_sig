@@ -21,4 +21,4 @@ prompt_context = describe(insights, limit=10)  # numbered ASCII lines, ready for
 
 A table with a time column is mined once like any other (`load_dataset(..., time=, grid=)` reads the column apart); `temporal.calendar_bins` lays the rows on a calendar grid, `temporal.annotate` gives each admitted insight a series per metric it shifts and `temporal.dynamics` smooths it, names its trend, finds its events and its core (`core_span`: the shortest run of bins holding most of its rows) and keeps each bin's bounds for the readers; `temporal.parent_period` names the period above a bin (docs/02_discovery.md §2.10). `scripts/temporal_benchmark.py` runs the loop.
 
-The EDA engine under `vendor/eda/` is a modified copy (`vendor/PROVENANCE.md`). `tests/test_subgroup_miner_standalone.py` runs the example above; `tests/test_architecture.py` checks that the package imports only the kernel.
+The EDA engine under `vendor/eda/` is the package's own code, derived from the eda project (`vendor/PROVENANCE.md`). `tests/test_subgroup_miner_standalone.py` runs the example above; `tests/test_architecture.py` checks that the package imports only the kernel.

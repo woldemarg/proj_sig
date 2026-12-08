@@ -1,4 +1,4 @@
-# Provenance of the vendored browser libraries
+# Provenance of the third-party browser libraries
 
 | File | Original | sha256 | Use |
 |---|---|---|---|

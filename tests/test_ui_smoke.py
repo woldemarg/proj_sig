@@ -623,14 +623,12 @@ def test_an_item_reached_by_location_alone_says_so(cfg):
 
 
 def test_the_console_knows_the_empty_level_codes():
-    """The rail's neutral row reads ``uploads.EMPTY_LEVEL`` and its why-no-layer note ``uploads.LINK_MIN_LEVEL``, both
-    copied into ``datasets.js``: the copies stay the server's."""
-    from insight_graph_service.core.uploads import EMPTY_LEVEL, LINK_MIN_LEVEL
+    """The rail's neutral row reads ``uploads.EMPTY_LEVEL``, copied into ``datasets.js``: the copy stays the server's."""
+    from insight_graph_service.core.uploads import EMPTY_LEVEL
 
     js = (PROJECT_ROOT / "sig_web_console" / "static" / "datasets.js").read_text(encoding="utf-8")
     copied = re.findall(r"const EMPTY_LEVEL = new Set\(\[([^\]]*)\]\)", js)[0]
     assert set(re.findall(r'"(\w+)"', copied)) == EMPTY_LEVEL
-    assert int(re.findall(r"const LINK_MIN_LEVEL = (\d+);", js)[0]) == LINK_MIN_LEVEL
 
 
 # /api/batches with an upload's two levels first, r7 READY and r5 running: its stage and stage_times are what a test sets on window.__run

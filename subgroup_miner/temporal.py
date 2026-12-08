@@ -14,7 +14,7 @@ broader insight has too. The calendar above a bin — its week, month, quarter �
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from typing import Any
 
@@ -27,7 +27,8 @@ import subgroup_miner.vendor.eda.main_upd as eda
 from insight_contracts import TIME_GRIDS, EdgeType
 from subgroup_miner.config import MinerConfig
 from subgroup_miner.discovery import _MEDIAN_SE_FACTOR
-from subgroup_miner.ingestion import GRID_FREQ, IngestionError
+from subgroup_miner.ingestion import GRID_FREQ, IngestionError, read_times, resolve_grid
+from subgroup_miner.spatial import _as_datetime
 
 RISING, FALLING, FLAT, SPIKE = "rising", "falling", "flat", "spike"
 PEAKED_AT, DROPPED_AT = EdgeType.PEAKED_AT.value, EdgeType.DROPPED_AT.value
@@ -75,6 +76,68 @@ def parent_period(label: str, grid: str) -> tuple[str, str] | None:
     up = TIME_GRIDS[TIME_GRIDS.index(grid) + 1]
     anchor = _period(label, grid).start_time + pd.Timedelta(days=3 if grid == "week" else 0)
     return up, period_label(pd.Period(anchor, freq=GRID_FREQ[up]), up)
+
+
+def check_time(times: pd.Series, column: str, grid: str, min_bins: int, max_bins: int, rows: str = "", tz: str | None = None) -> None:
+    """A time column spans at most ``max_bins`` bins of ``grid`` (``TEMPORAL_MAX_BINS``) and gives at least ``min_bins``
+    measurable ones (``TEMPORAL_MIN_BINS``, never fewer than one) — bins holding rows and covered at least half by the
+    span —, else ``invalid_options``: at upload over the file's rows, before a batch exists, and at VALIDATING over the
+    rows its series will be of (``series_times``; ``rows`` names them)."""
+    bins = calendar_bins(times, grid, max_bins, tz)[1]
+    if (filled := sum(b["rows"] > 0 and b["covered"] >= 0.5 for b in bins)) < max(min_bins, 1):
+        raise IngestionError(
+            "invalid_options",
+            f"time column '{column}'{rows}: {filled} {grid} bins measurable (rows, and half their days in the span; TEMPORAL_MIN_BINS={min_bins})",
+        )
+
+
+TIME_MIN_READ = 0.5  # a column time=auto picks: at least this share of the rows reads as a time
+
+
+def resolve_time_column(
+    rows: pd.DataFrame,
+    tz: str | None = None,
+    series: Sequence[np.ndarray | None] = (),
+    grid: str = "auto",
+    bounds: tuple[int, int] = (1, 0),
+    taken: Collection[str] = (),
+) -> dict[str, Any]:
+    """The time column ``time=auto`` picks from ``rows`` (docs/02_discovery.md §2.10): a column the upload names for no
+    other role (``taken``) whose values read as dates (``spatial._as_datetime``, never its name), with at least
+    ``TIME_MIN_READ`` of the rows read and more than one instant, whose times — read once, as ``read_times`` reads them
+    at VALIDATING — carry a series of ``grid`` over each of ``series`` (``check_time`` within ``bounds``, the
+    (``TEMPORAL_MIN_BINS``, ``TEMPORAL_MAX_BINS``) pair): the rows each level's series will be of, a mask or None for
+    every row; none for a layer, which has no series. Of those, the most rows read, the earlier column on a tie.
+    ``{chosen, fits, read, refused}``: ``fits`` the columns that fit, best first, ``chosen`` the first (None without
+    one), ``read`` each date column's share of rows read, ``refused`` why a date column does not fit."""
+
+    def fault(column: str, count: int) -> str | None:
+        if column in taken:
+            return "named for another role (categories or bins)"
+        if count < TIME_MIN_READ * max(len(rows), 1):  # an empty table reads none
+            return f"{count:,} of {len(rows):,} rows read as times (TIME_MIN_READ {TIME_MIN_READ:.0%})"
+        times = read_times(rows, column, tz)
+        if times.min() == times.max():
+            return "one instant: no period"
+        try:
+            for mask in series:
+                over = times if mask is None else times[mask]
+                check_time(over, column, resolve_grid(over, grid), *bounds, tz=tz)
+        except IngestionError as exc:
+            return str(exc)
+        return None
+
+    counts: dict[str, int] = {}  # the rows read: what the choice is made on (a share rounded for the record ties columns a row apart)
+    refused: dict[str, str] = {}
+    for column in map(str, rows.columns):
+        if (parsed := _as_datetime(rows[column])) is None:
+            continue
+        counts[column] = int(parsed.notna().sum())
+        if why := fault(column, counts[column]):
+            refused[column] = why
+    fits = sorted((c for c in counts if c not in refused), key=lambda c: -counts[c])  # stable: the earlier column on a tie
+    read = {c: round(n / max(len(rows), 1), 4) for c, n in counts.items()}
+    return {"chosen": fits[0] if fits else None, "fits": fits, "read": read, "refused": refused}
 
 
 def calendar_bins(times: pd.Series, grid: str, max_bins: int | None = None, tz: str | None = None) -> tuple[np.ndarray, list[dict[str, Any]]]:

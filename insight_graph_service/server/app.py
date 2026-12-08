@@ -115,7 +115,6 @@ class CrossTypeIn(BaseModel):
     layers: list[str]  # one upload whose points become its context layer (a second layer is a second run)
     ring: int | str | None = None  # their disk: 0, 1 (empty), 2
     levels: list[int | str] | None = None  # H3 levels of the target; empty: its finest
-    allow_coarse: bool = False  # a level coarser than LINK_MIN_LEVEL too (scripts and eval; the console never asks)
     align: str | None = None  # span: an event layer's events within the target's span only
     layer_where: dict[str, str] | None = None  # {upload id: column=value}: a layer stored whole read under a filter
     count_values: str | None = None  # column=value,...: per-type counters of the run; empty: none; absent: the target level's own
@@ -233,7 +232,13 @@ def create_app(engine: Engine) -> FastAPI:
         timed = lambda b: {"time_words": words} if (words := wording.layer_time_words(b.get("context") or ())) else {}  # noqa: E731 — its layers' time, in words
         named = lambda b: {"dimension_words": dimension_words(b)} if (b.get("profile") or {}).get("selected_dimensions") else {}  # noqa: E731
         return [
-            engine.polled(b) | state.get(b["batch_id"], {}) | timed(b) | named(b) for b in reversed(listed) if upload_id in (None, b.get("upload_id"))
+            engine.polled(b)
+            | state.get(b["batch_id"], {})
+            | timed(b)
+            | named(b)
+            | ({"disk_words": wording.disk_words(b["context_ring"])} if b.get("cross") else {})
+            for b in reversed(listed)
+            if upload_id in (None, b.get("upload_id"))
         ]
 
     @app.get("/api/batches/{batch_id}")
