@@ -2,7 +2,7 @@
 # The evidence narrator (docs/12_architecture.md): the graph service's evidence, verbalised by the LLM and citation-checked.
 # Build context: the repository root. It carries only the shared kernel and itself.
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
 
 FROM python:3.15.2-slim AS deps
 COPY --from=uv /uv /bin/uv
