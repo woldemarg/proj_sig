@@ -48,11 +48,11 @@ dev = [
     { include-group = "ads" },
     "pytest==9.1.1",  # 9.2 keeps the node id in _id: xdist 3.8 loadgroup no longer groups the model tests
     "pytest-xdist==3.9.0",  # -n auto in pytest.ini: the suite across every core
-    "ruff==0.17.7",
-    "playwright==1.66.0",  # optional: the browser smoke test (uses an installed Chromium)
+    "ruff==0.17.8",
+    "playwright==1.66.1",  # optional: the browser smoke test (uses an installed Chromium)
     "rdflib==7.6.0",  # the GeoSPARQL export test (tests/test_spatial.py)
     "pyshacl==0.40.2",  # its SHACL validation against tests/vendor/geosparql_validator.ttl
-    "mypy==2.4.1",
+    "mypy==2.5.0",
 ]
 
 [tool.uv]
